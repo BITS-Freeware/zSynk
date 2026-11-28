@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
 /// adapter, so it compiles into both apps and is unit-testable on
 /// macOS.
 enum FileProviderModel {
-    static let appGroup = "group.com.zyniker.synk"
+    static let appGroup = "group.com.bristleconeit.zsynk"
     static let domain = NSFileProviderDomainIdentifier("synk")
     static let rootID = "synk"
 
