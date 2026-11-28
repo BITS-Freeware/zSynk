@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/vault"
 )
 
 // openVault opens the node's vault. A vault that has been encrypted needs

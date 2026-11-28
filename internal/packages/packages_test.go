@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/blob"
+	"github.com/BITS-Freeware/zSynk/internal/blob"
 )
 
 func TestPackageManifestStable(t *testing.T) {

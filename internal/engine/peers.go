@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/identity"
-	"github.com/bristlecone-zSuite/zSynk/internal/pairing"
-	"github.com/bristlecone-zSuite/zSynk/internal/transport"
-	"github.com/bristlecone-zSuite/zSynk/relay"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/identity"
+	"github.com/BITS-Freeware/zSynk/internal/pairing"
+	"github.com/BITS-Freeware/zSynk/internal/transport"
+	"github.com/BITS-Freeware/zSynk/relay"
 )
 
 // maxPeerAddrs bounds the addresses kept for each paired device.

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/fsmeta"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
-	"github.com/bristlecone-zSuite/zSynk/internal/vector"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 // The executable bit syncs either way, and so does the time a file or

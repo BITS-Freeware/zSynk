@@ -4,7 +4,7 @@ import (
 	"path"
 	"sort"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/vector"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 // ScanItem is a live filesystem observation. Incomplete items are placeholders

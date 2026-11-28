@@ -13,7 +13,7 @@ Thanks for helping. Synk moves other people's documents between their devices, s
 You need Go (the toolchain in `go.mod` downloads itself) and, for the relay, Node.js LTS.
 
 ```bash
-git clone https://github.com/bristlecone-zSuite/zSynk
+git clone https://github.com/BITS-Freeware/zSynk
 cd zSynk
 make check            # go vet, the race detector, gofmt, staticcheck and govulncheck
 make build            # bin/synk

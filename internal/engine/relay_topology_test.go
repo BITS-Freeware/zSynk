@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	synkrelay "github.com/bristlecone-zSuite/zSynk/relay"
+	synkrelay "github.com/BITS-Freeware/zSynk/relay"
 )
 
 // syncThrough drives one library's sync between two paired devices: both

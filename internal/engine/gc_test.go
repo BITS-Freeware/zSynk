@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
-	"github.com/bristlecone-zSuite/zSynk/internal/vector"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 // The store keeps content an index references, content a session in

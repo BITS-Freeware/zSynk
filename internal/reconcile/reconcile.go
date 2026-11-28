@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/vector"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 type Kind string

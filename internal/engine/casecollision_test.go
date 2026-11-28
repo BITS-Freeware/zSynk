@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 )
 
 // libraryAt enables a library on n in the folder dir.

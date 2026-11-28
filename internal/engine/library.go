@@ -10,13 +10,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/apply"
-	"github.com/bristlecone-zSuite/zSynk/internal/apps"
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/ignore"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
-	"github.com/bristlecone-zSuite/zSynk/internal/safepath"
-	"github.com/bristlecone-zSuite/zSynk/internal/scan"
+	"github.com/BITS-Freeware/zSynk/internal/apply"
+	"github.com/BITS-Freeware/zSynk/internal/apps"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/ignore"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/safepath"
+	"github.com/BITS-Freeware/zSynk/internal/scan"
 )
 
 var (

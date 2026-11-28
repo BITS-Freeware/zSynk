@@ -13,7 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/bristlecone-zSuite/zSynk/relay"
+	"github.com/BITS-Freeware/zSynk/relay"
 )
 
 func main() {

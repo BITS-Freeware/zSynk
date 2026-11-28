@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/packages"
+	"github.com/BITS-Freeware/zSynk/internal/packages"
 )
 
 func TestObsidianDefaultIsNotICloud(t *testing.T) {

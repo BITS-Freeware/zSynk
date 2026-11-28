@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 )
 
 // Scale and efficiency: the demonstrations for Phase 2's exit criterion.

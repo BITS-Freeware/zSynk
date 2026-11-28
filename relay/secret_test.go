@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/relay"
+	"github.com/BITS-Freeware/zSynk/relay"
 )
 
 // The relay secret derives from the two peers' public keys (decision 0012),

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/fsmeta"
-	"github.com/bristlecone-zSuite/zSynk/internal/safepath"
+	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
+	"github.com/BITS-Freeware/zSynk/internal/safepath"
 )
 
 // Watcher polls library roots. No extra dependency: macOS FSEvents and

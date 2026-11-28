@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/identity"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/identity"
 )
 
 // Device IDs are a short hash of a key, so a paired device is known by its

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/engine"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/engine"
 )
 
 func TestSetDeviceNameEmpty(t *testing.T) {

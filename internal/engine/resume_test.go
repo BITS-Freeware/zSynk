@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
-	"github.com/bristlecone-zSuite/zSynk/internal/transport"
-	"github.com/bristlecone-zSuite/zSynk/internal/vector"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/transport"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 // A transfer that stops part way leaves what arrived staged, and the

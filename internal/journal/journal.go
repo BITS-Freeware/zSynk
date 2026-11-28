@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 )
 
 type Status string

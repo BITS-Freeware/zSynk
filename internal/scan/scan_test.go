@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/blob"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/blob"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 )
 
 func library(t *testing.T) string {

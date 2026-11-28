@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	synkrelay "github.com/bristlecone-zSuite/zSynk/relay"
+	synkrelay "github.com/BITS-Freeware/zSynk/relay"
 )
 
 // With no working direct address, both devices fall back to the pair's

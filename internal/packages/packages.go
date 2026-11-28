@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/blob"
-	"github.com/bristlecone-zSuite/zSynk/internal/ignore"
-	"github.com/bristlecone-zSuite/zSynk/internal/safepath"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/blob"
+	"github.com/BITS-Freeware/zSynk/internal/ignore"
+	"github.com/BITS-Freeware/zSynk/internal/safepath"
 )
 
 // Document packages that must be copied as a single unit. Syncing their

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/config"
 )
 
 func TestTwoDeviceMarkdownAndPackage(t *testing.T) {

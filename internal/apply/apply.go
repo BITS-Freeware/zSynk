@@ -20,15 +20,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/blob"
-	"github.com/bristlecone-zSuite/zSynk/internal/fsmeta"
-	"github.com/bristlecone-zSuite/zSynk/internal/ignore"
-	"github.com/bristlecone-zSuite/zSynk/internal/journal"
-	"github.com/bristlecone-zSuite/zSynk/internal/packages"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
-	"github.com/bristlecone-zSuite/zSynk/internal/safepath"
-	"github.com/bristlecone-zSuite/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/blob"
+	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
+	"github.com/BITS-Freeware/zSynk/internal/ignore"
+	"github.com/BITS-Freeware/zSynk/internal/journal"
+	"github.com/BITS-Freeware/zSynk/internal/packages"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/safepath"
+	"github.com/BITS-Freeware/zSynk/internal/vault"
 )
 
 // MinFree is left free on each volume Synk writes to.

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/identity"
-	"github.com/bristlecone-zSuite/zSynk/internal/transport"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/identity"
+	"github.com/BITS-Freeware/zSynk/internal/transport"
 )
 
 var (

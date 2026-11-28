@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/config"
 )
 
 // Pausing a library stops it syncing, and resuming starts it again.

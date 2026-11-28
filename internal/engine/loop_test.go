@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/fsmeta"
-	"github.com/bristlecone-zSuite/zSynk/internal/scan"
+	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
+	"github.com/BITS-Freeware/zSynk/internal/scan"
 )
 
 // Idle daemons don't read files they've read before, and still sync a

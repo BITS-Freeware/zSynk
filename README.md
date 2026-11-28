@@ -50,7 +50,7 @@ What comes next is in [ROADMAP.md](ROADMAP.md), and where the work stands is in 
 ## Quick start (engine)
 
 ```bash
-git clone https://github.com/bristlecone-zSuite/zSynk
+git clone https://github.com/BITS-Freeware/zSynk
 cd zSynk
 make test
 make build

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/config"
 )
 
 // A library syncs only with the devices on its list, whichever end asks.

@@ -1,4 +1,4 @@
-module github.com/bristlecone-zSuite/zSynk
+module github.com/BITS-Freeware/zSynk
 
 go 1.26.0
 

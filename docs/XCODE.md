@@ -59,7 +59,7 @@ planned next step in Phase 5.
 The engine reaches Swift through the `mobile` package: a narrow, bindable API where complex values cross as JSON strings with the same shapes the REST API serves, and an opened node serves peers and runs the sync loop itself (decision 0008). Build it with `make ios-framework`; by hand, the same bind is:
 
 ```bash
-gomobile bind -target=ios -o dist/SynkCore.xcframework github.com/bristlecone-zSuite/zSynk/mobile
+gomobile bind -target=ios -o dist/SynkCore.xcframework github.com/BITS-Freeware/zSynk/mobile
 ```
 
 ## Signing

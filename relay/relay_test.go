@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/relay"
+	"github.com/BITS-Freeware/zSynk/relay"
 )
 
 // startServer runs a relay server on a loopback port and returns its
