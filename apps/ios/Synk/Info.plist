@@ -4,8 +4,8 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.zyniker.synk.refresh</string>
-		<string>com.zyniker.synk.processing</string>
+		<string>com.bristleconeit.zsynk.refresh</string>
+		<string>com.bristleconeit.zsynk.processing</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>

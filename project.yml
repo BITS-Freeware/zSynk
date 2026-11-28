@@ -1,6 +1,6 @@
 name: Synk
 options:
-  bundleIdPrefix: com.zyniker
+  bundleIdPrefix: com.bristleconeit
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
@@ -16,7 +16,7 @@ targets:
       - path: apps/shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.zyniker.synk
+        PRODUCT_BUNDLE_IDENTIFIER: com.bristleconeit.zsynk
         PRODUCT_NAME: Synk
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
@@ -119,11 +119,11 @@ targets:
           - fetch
           - processing
         BGTaskSchedulerPermittedIdentifiers:
-          - com.zyniker.synk.refresh
-          - com.zyniker.synk.processing
+          - com.bristleconeit.zsynk.refresh
+          - com.bristleconeit.zsynk.processing
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.zyniker.synk
+        PRODUCT_BUNDLE_IDENTIFIER: com.bristleconeit.zsynk
         PRODUCT_MODULE_NAME: Synk
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
@@ -148,7 +148,7 @@ targets:
           NSExtensionPrincipalClass: SynkFileProvider.FileProviderManager
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.zyniker.synk.fileprovider
+        PRODUCT_BUNDLE_IDENTIFIER: com.bristleconeit.zsynk.fileprovider
         # Match the app: without it xcodegen defaults the target to the
         # newest SDK, which no installed simulator may satisfy.
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"

@@ -13,8 +13,8 @@ import UIKit
 /// None of it is guaranteed; the honest limits are in the README and
 /// decision 0014.
 enum BackgroundSync {
-    static let refreshID = "com.zyniker.synk.refresh"
-    static let processingID = "com.zyniker.synk.processing"
+    static let refreshID = "com.bristleconeit.zsynk.refresh"
+    static let processingID = "com.bristleconeit.zsynk.processing"
 
     /// The model the handlers work on. SynkModel sets this when it is
     /// created. A cold background launch starts without a scene having
