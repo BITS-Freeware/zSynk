@@ -154,6 +154,11 @@ targets:
       properties:
         CFBundleDisplayName: Synk File Provider
         NSExtension:
+          # The system finds a File Provider extension through its document
+          # group: without this key, adding the domain fails with
+          # NSFileProviderError -2001 (underlying -2014, extension not found).
+          NSExtensionFileProviderDocumentGroup: group.com.bristleconeit.zsynk
+          NSExtensionFileProviderSupportsEnumeration: true
           NSExtensionPointIdentifier: com.apple.fileprovider-nonui
           NSExtensionPrincipalClass: SynkFileProvider.FileProviderManager
     settings:

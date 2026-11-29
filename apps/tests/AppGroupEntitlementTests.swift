@@ -6,8 +6,9 @@ import XCTest
 /// both be entitled to the same app group, the one the shared model looks
 /// up. Without the entitlement each process falls back to its own
 /// sandbox, and on a device the extension would show an empty folder.
-/// The simulator does not enforce app group membership, so this reads the
-/// entitlements files the targets are signed with from the source tree.
+/// The simulator test of the File Provider skips itself when the group
+/// container is missing, so this check reads the entitlements files the
+/// targets are signed with, as xcodegen generates them, from the source tree.
 final class AppGroupEntitlementTests: XCTestCase {
     private static let groupsKey = "com.apple.security.application-groups"
 
