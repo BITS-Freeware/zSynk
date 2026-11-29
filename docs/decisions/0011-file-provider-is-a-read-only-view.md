@@ -86,3 +86,17 @@ behavior keeps working.
 - The shared model is unit-tested on macOS (snapshot, diff, id
   encoding, change kinds) and its plumbing is tested on the iOS
   simulator (the system accepts the published changes).
+
+## Correction (2026-11-29)
+
+The decision says both targets are entitled to the app group, but the
+entitlements files committed with it were empty, so neither target had
+the group. On a device each process would have fallen back to its own
+sandbox: the app to its Documents folder, the extension to its own,
+empty, Documents folder, so the File Provider would have shown nothing.
+The simulator doesn't enforce app group membership, which is why the
+simulator tests passed. Both entitlements files now name the group
+(`group.com.bristleconeit.zsynk` since decision 0018), and
+`AppGroupEntitlementTests` checks that each names exactly the group
+`FileProviderModel.appGroup` uses. A signed build also needs the group
+registered with the App IDs (decision 0018, Consequences).

@@ -80,6 +80,18 @@ What remains, said plainly:
 
 The mass-delete brake (a scan that would delete more than 50 files, or a tenth of a library, holds them for confirmation) applies to deletes a device's **own** scan finds. A delete that arrives from a peer is snapshotted and applied; putting the same brake on the receiving side is a possible later hardening, recorded as a limit here until then.
 
+### The relay operator
+
+Whoever runs the relay that a pair falls back to (a `synk-relay` the user runs, the Cloudflare Worker, or anything on the path to either) carries every relayed byte.
+
+What stops it, in `relay/` and `internal/engine` ([decisions 0012](decisions/0012-relay-secret-derives-from-peer-keys.md) and [0013](decisions/0013-relay-room-includes-the-library.md)):
+
+- **Only ciphertext crosses it.** The relay splices two WebSocket connections, and the peers run the same pinned TLS 1.3 session through the splice that they run on the LAN. The relay can't read, change, or inject anything, and it can't pass as either device.
+- **It is never a peer.** A device dials the relay only after every direct address has failed, and never records the relay as a peer's address (`TestSyncFallsBackToRelay`).
+- **One room per library.** The room name folds in the library's ID, so two libraries of one pair never share a room (`TestTwoLibrariesOfAPairUseSeparateRooms`).
+
+What remains: the relay sees room names, which pairs are active and when, and the sizes and timing of their traffic, and the Worker's request logs keep the room names. A room name derives from the two devices' public keys, so anyone holding both keys can compute it and take a slot, and a hostile relay can refuse or stall any rendezvous. `synk-relay` sets no timeouts and no limits on rooms or connections yet, so someone on the internet can tie it up: relayed sync stops, and nothing is exposed.
+
 ### A stolen device or disk image
 
 A laptop that is stolen, a disk image taken from a backup, or a process that reads the data directory, all get the store at rest: the vault (kept versions, quarantined bytes) and the blob store (live content).
@@ -94,11 +106,10 @@ What remains: the protection is opt-in. Until `synk encrypt` runs, the store is 
 ## Out of scope (for now)
 
 - A compromised user account (malware running as the user). See "Other local users".
-- End-to-end encryption of file bytes at rest beyond OS file permissions (0600 on keys and blobs). Full vault encryption is a later layer.
+- Encrypting the library folders themselves. They are the user's own files, which their apps read and write, so they stay plain files; encryption at rest covers the vault and the blob store only (above).
 - Multi-user sharing. Synk is for one person's machines.
 - Real-time collaborative editing inside a single document.
 - Traffic analysis: sizes and timings of syncs are visible to anything on the path, encrypted or not.
-- The relay: no daemon relay client exists yet (Phase 6). Until then Synk connects only to addresses it learned from pairing or the offer, on the local network. When the relay lands, this document and `docs/PROTOCOL.md` get its adversary: the relay operator, who must be able to see only ciphertext and room membership.
 
 ## Recovery
 
