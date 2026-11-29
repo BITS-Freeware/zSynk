@@ -29,9 +29,17 @@ note() {
 # the step summary (run page) and, as a ::error workflow command, a
 # check-run annotation, which the public API exposes without
 # authentication.
+#
+# The failing lines go first, then the tail. Both are cut from their
+# end, not their start: a failure is at the end of the log, and an
+# annotation holds only a few kilobytes.
 dump() {
 	logfile=$1
-	tail_text=$(tail -60 "$logfile" 2>/dev/null | tr -d '\r' | head -c 3500)
+	failures=$(grep -E 'error:|failed \(|Restarting after unexpected exit|crashed|Test session results' "$logfile" 2>/dev/null | tr -d '\r' | tail -c 1500)
+	tail_text=$(tail -60 "$logfile" 2>/dev/null | tr -d '\r' | tail -c 2000)
+	if [ -n "$failures" ]; then
+		tail_text=$(printf 'Failing lines:\n%s\n\nLast lines:\n%s' "$failures" "$tail_text")
+	fi
 	if [ -n "$SUMMARY" ]; then
 		{
 			echo '```'
