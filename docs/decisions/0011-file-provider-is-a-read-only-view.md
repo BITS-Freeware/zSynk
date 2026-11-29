@@ -95,8 +95,10 @@ the group. On a device each process would have fallen back to its own
 sandbox: the app to its Documents folder, the extension to its own,
 empty, Documents folder, so the File Provider would have shown nothing.
 The simulator doesn't enforce app group membership, which is why the
-simulator tests passed. Both entitlements files now name the group
-(`group.com.bristleconeit.zsynk` since decision 0018), and
+simulator tests passed. xcodegen writes each entitlements file from the
+target's `entitlements.properties` in project.yml on every generate, so
+the group is declared there (`group.com.bristleconeit.zsynk` since
+decision 0018); an edit to the file alone is overwritten. And
 `AppGroupEntitlementTests` checks that each names exactly the group
 `FileProviderModel.appGroup` uses. A signed build also needs the group
 registered with the App IDs (decision 0018, Consequences).

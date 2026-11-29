@@ -11,7 +11,7 @@ There are two implementations of the same protocol, and either one works:
 
 1. Both devices derive the same room name, 64 lowercase hex characters, from their public keys and the library being synced ([decisions 0012](../docs/decisions/0012-relay-secret-derives-from-peer-keys.md) and [0013](../docs/decisions/0013-relay-room-includes-the-library.md)). Each library of a pair gets its own room.
 2. Each device opens `wss://<relay>/v1/rooms/<room>`. A room accepts at most two connections and forwards binary messages between them. When either side leaves, both are closed.
-3. The devices run the same mutually authenticated TLS 1.3 session they use on the LAN, end to end through the splice. The relay sees only ciphertext, timing, and message sizes.
+3. The devices run the same mutually authenticated TLS 1.3 session they use on the LAN, end to end inside the WebSocket stream. A `wss://` relay terminates only each WebSocket's outer TLS, so it sees the inner session's ciphertext, timing, and message sizes, never its content.
 
 A room name is a rendezvous label, not an authentication factor. Someone who learns it can take a slot and block the room, but can't complete the pinned TLS handshake. Request URLs, and so room names, appear in the operator's logs. [docs/PROTOCOL.md](../docs/PROTOCOL.md) has the wire format and [docs/THREAT_MODEL.md](../docs/THREAT_MODEL.md) the relay operator's view.
 

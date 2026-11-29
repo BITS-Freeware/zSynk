@@ -86,7 +86,7 @@ Whoever runs the relay that a pair falls back to (a `synk-relay` the user runs, 
 
 What stops it, in `relay/` and `internal/engine` ([decisions 0012](decisions/0012-relay-secret-derives-from-peer-keys.md) and [0013](decisions/0013-relay-room-includes-the-library.md)):
 
-- **Only ciphertext crosses it.** The relay splices two WebSocket connections, and the peers run the same pinned TLS 1.3 session through the splice that they run on the LAN. The relay can't read, change, or inject anything, and it can't pass as either device.
+- **Only ciphertext crosses it.** The relay splices two WebSocket connections, and the peers run the same pinned TLS 1.3 session they run on the LAN inside that WebSocket stream. A `wss://` relay terminates only the outer TLS of each WebSocket; the peers' own session is end to end inside it. The relay can't read, change, or inject anything, and it can't pass as either device.
 - **It is never a peer.** A device dials the relay only after every direct address has failed, and never records the relay as a peer's address (`TestSyncFallsBackToRelay`).
 - **One room per library.** The room name folds in the library's ID, so two libraries of one pair never share a room (`TestTwoLibrariesOfAPairUseSeparateRooms`).
 
