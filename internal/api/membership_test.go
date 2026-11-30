@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/engine"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/engine"
 )
 
 // Pausing and resuming a library goes through the API, and an unknown

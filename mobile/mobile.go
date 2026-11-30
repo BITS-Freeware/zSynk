@@ -18,11 +18,11 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/api"
-	"github.com/bristlecone-zSuite/zSynk/internal/apps"
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/engine"
-	"github.com/bristlecone-zSuite/zSynk/internal/pairing"
+	"github.com/BITS-Freeware/zSynk/internal/api"
+	"github.com/BITS-Freeware/zSynk/internal/apps"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/engine"
+	"github.com/BITS-Freeware/zSynk/internal/pairing"
 )
 
 // Synk is an opened, running node. Methods are safe to call from any

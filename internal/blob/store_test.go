@@ -11,7 +11,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 )
 
 func TestPutGet(t *testing.T) {

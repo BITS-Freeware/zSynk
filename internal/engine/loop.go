@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/watch"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/watch"
 )
 
 // loopTick is how often WatchAndSync scans every library and syncs those

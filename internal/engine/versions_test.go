@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/vault"
 )
 
 // A file a sync replaced can be put back from the vault. Putting it back

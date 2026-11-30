@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 )
 
 var ErrNotFound = errors.New("blob: not found")

@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 )
 
 func entry(path, hash string, vector ...string) reconcile.Entry {

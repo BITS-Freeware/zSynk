@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/config"
 )
 
 // needleIn reports whether any file under root contains needle. It is

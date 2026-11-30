@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/packages"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/packages"
 )
 
 // Retention, unless a Vault says otherwise.

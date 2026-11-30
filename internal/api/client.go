@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/engine"
-	"github.com/bristlecone-zSuite/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/engine"
+	"github.com/BITS-Freeware/zSynk/internal/vault"
 )
 
 // Client calls the local API of the daemon that has a data folder open.

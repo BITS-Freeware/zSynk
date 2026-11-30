@@ -3,7 +3,7 @@ package reconcile
 import (
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/vector"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 func idx(id string, entries ...Entry) *Index {

@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/api"
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/engine"
-	"github.com/bristlecone-zSuite/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/api"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/engine"
+	"github.com/BITS-Freeware/zSynk/internal/vault"
 )
 
 func TestShareList(t *testing.T) {

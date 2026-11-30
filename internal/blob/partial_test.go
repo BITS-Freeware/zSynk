@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 )
 
 // A transfer that stops part way leaves what arrived staged, and the next

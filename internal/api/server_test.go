@@ -17,13 +17,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/apply"
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
-	"github.com/bristlecone-zSuite/zSynk/internal/config"
-	"github.com/bristlecone-zSuite/zSynk/internal/engine"
-	"github.com/bristlecone-zSuite/zSynk/internal/identity"
-	"github.com/bristlecone-zSuite/zSynk/internal/pairing"
-	"github.com/bristlecone-zSuite/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/apply"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/engine"
+	"github.com/BITS-Freeware/zSynk/internal/identity"
+	"github.com/BITS-Freeware/zSynk/internal/pairing"
+	"github.com/BITS-Freeware/zSynk/internal/vault"
 )
 
 const base = "http://127.0.0.1:7421"

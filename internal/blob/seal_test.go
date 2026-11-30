@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 )
 
 // fakeSealer is a stand-in for the vault's cipher: it hides plaintext

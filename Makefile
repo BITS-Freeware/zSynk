@@ -97,7 +97,7 @@ ios-framework:
 	GOBIN=$(CURDIR)/bin $(GO) install golang.org/x/mobile/cmd/gobind@$(XMOBILE)
 	PATH=$(CURDIR)/bin:$(PATH) bin/gomobile bind -target=ios \
 		-o apps/ios/Frameworks/SynkCore.xcframework \
-		github.com/bristlecone-zSuite/zSynk/mobile
+		github.com/BITS-Freeware/zSynk/mobile
 
 # The iOS app: generate the project and build it for the simulator. Run
 # make ios-framework first (CI does, as its own step so a bind failure

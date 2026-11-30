@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/journal"
+	"github.com/BITS-Freeware/zSynk/internal/journal"
 )
 
 const txA = "tx-00000000000000a1"

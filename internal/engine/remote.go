@@ -3,10 +3,10 @@ package engine
 import (
 	"fmt"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/blob"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
-	"github.com/bristlecone-zSuite/zSynk/internal/safepath"
-	"github.com/bristlecone-zSuite/zSynk/internal/vector"
+	"github.com/BITS-Freeware/zSynk/internal/blob"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/safepath"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 // Limits on what a peer's index may contain.

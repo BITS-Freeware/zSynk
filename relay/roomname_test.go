@@ -3,7 +3,7 @@ package relay_test
 import (
 	"testing"
 
-	"github.com/bristlecone-zSuite/zSynk/relay"
+	"github.com/BITS-Freeware/zSynk/relay"
 )
 
 // A pair's rooms are separated by a topic, the library ID for a sync

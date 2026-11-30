@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/apply"
-	"github.com/bristlecone-zSuite/zSynk/internal/ignore"
-	"github.com/bristlecone-zSuite/zSynk/internal/packages"
-	"github.com/bristlecone-zSuite/zSynk/internal/reconcile"
-	"github.com/bristlecone-zSuite/zSynk/internal/safepath"
-	"github.com/bristlecone-zSuite/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/apply"
+	"github.com/BITS-Freeware/zSynk/internal/ignore"
+	"github.com/BITS-Freeware/zSynk/internal/packages"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
+	"github.com/BITS-Freeware/zSynk/internal/safepath"
+	"github.com/BITS-Freeware/zSynk/internal/vault"
 )
 
 var (

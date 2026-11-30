@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/bristlecone-zSuite/zSynk/internal/safepath"
+	"github.com/BITS-Freeware/zSynk/internal/safepath"
 )
 
 type Platform string
