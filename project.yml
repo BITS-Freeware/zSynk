@@ -95,8 +95,13 @@ targets:
       # top-level `embed:` key — an earlier attempt used one and XcodeGen
       # ignored it, so the extension was silently missing from the app).
       - target: SynkFileProvider
+    # xcodegen writes this file from `properties` on every generate, so the
+    # app group must be declared here, not only in the file (decision 0011).
     entitlements:
       path: apps/ios/Synk/Synk.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.bristleconeit.zsynk
     # An explicit Info.plist, not INFOPLIST_KEY_ settings: Xcode's
     # generated-plist keys silently drop the ones they don't know
     # (UIFileSharingEnabled vanished that way), and these two keys are
@@ -137,13 +142,23 @@ targets:
       - path: apps/shared
     # The extension is a read-only view of the app group container
     # (decision 0011); it never runs the engine.
+    # xcodegen writes this file from `properties` on every generate, so the
+    # app group must be declared here, not only in the file (decision 0011).
     entitlements:
       path: apps/ios-fileprovider/SynkFileProvider.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.bristleconeit.zsynk
     info:
       path: apps/ios-fileprovider/Info.plist
       properties:
         CFBundleDisplayName: Synk File Provider
         NSExtension:
+          # The system finds a File Provider extension through its document
+          # group: without this key, adding the domain fails with
+          # NSFileProviderError -2001 (underlying -2014, extension not found).
+          NSExtensionFileProviderDocumentGroup: group.com.bristleconeit.zsynk
+          NSExtensionFileProviderSupportsEnumeration: true
           NSExtensionPointIdentifier: com.apple.fileprovider-nonui
           NSExtensionPrincipalClass: SynkFileProvider.FileProviderManager
     settings:

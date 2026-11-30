@@ -57,7 +57,7 @@ One process at a time holds the data folder, under a lock in `SYNK_DIR`. The dae
 iOS cannot run a full daemon in the background. The companion app:
 
 - Runs the same engine while foregrounded and during granted background tasks.
-- Keeps each library in the app's Documents folder, one per app, so Files shows **On My iPhone → Synk** and Obsidian, iA Writer, Pages, and Keynote open the files in place. A File Provider extension is the planned deeper integration.
+- Keeps each library in its own folder in the app group container's Documents, one per app. A read-only File Provider extension shows those folders in Files, so Obsidian, iA Writer, Pages, and Keynote can open the files there ([decision 0011](decisions/0011-file-provider-is-a-read-only-view.md)). A build without the app group entitlement falls back to the app's own Documents folder, which Files shows as **On My iPhone → Synk** ([decision 0010](decisions/0010-ios-libraries-live-in-the-app-sandbox.md)).
 - Treats a Mac (or any always-on paired device) as the usual catch-up peer. Two iPhones with no Mac in the middle will sync when both apps are open.
 
 That is honest. “Continuous iOS sync while the phone is in a pocket” is an Apple limitation, not a configuration problem.

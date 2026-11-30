@@ -86,3 +86,32 @@ behavior keeps working.
 - The shared model is unit-tested on macOS (snapshot, diff, id
   encoding, change kinds) and its plumbing is tested on the iOS
   simulator (the system accepts the published changes).
+
+## Correction (2026-11-29)
+
+The decision says both targets are entitled to the app group, but the
+entitlements files committed with it were empty, so neither target had
+the group. On a device each process would have fallen back to its own
+sandbox: the app to its Documents folder, the extension to its own,
+empty, Documents folder, so the File Provider would have shown nothing.
+CI didn't notice because the simulator test of the File Provider skips
+itself when the group container is unavailable, and it always was.
+
+Three things were missing, and all three now live in project.yml,
+because xcodegen writes the entitlements files and the extension's
+Info.plist from it on every generate:
+
+- the app group (`group.com.bristleconeit.zsynk` since decision 0018)
+  in both targets' `entitlements.properties`;
+- `NSExtensionFileProviderDocumentGroup`, naming that group, and
+  `NSExtensionFileProviderSupportsEnumeration` in the extension's
+  `NSExtension` dictionary. Without them the system can't find the
+  extension, and adding the domain fails with NSFileProviderError -2001
+  (underlying -2014). This showed as soon as the group made the
+  simulator test run.
+
+`AppGroupEntitlementTests` checks that both entitlements files name
+exactly the group `FileProviderModel.appGroup` uses, and the simulator
+test now registers the domain for real. A signed device build also
+needs the group registered with the App IDs (decision 0018,
+Consequences).
