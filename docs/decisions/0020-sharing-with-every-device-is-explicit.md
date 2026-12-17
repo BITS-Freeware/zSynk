@@ -27,7 +27,8 @@ for other libraries (the 2026-12-17 audit's S1). Nothing told the user.
   named devices, and an empty list for none. An update with neither
   keeps the library's sharing. A new library with neither syncs with
   every device, as before; whether adding a library should ask is the
-  audit's S3, decided separately.
+  audit's S3, decided separately. (Decision 0026 settled it: a new
+  library with neither syncs with no device until the user picks some.)
 - `synk enable --share-with` takes device IDs, `all`, or `none`.
 
 ## Consequences

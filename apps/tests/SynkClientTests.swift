@@ -31,6 +31,7 @@ final class SynkClientTests: XCTestCase {
         let dirB = fixture.temporaryDirectory("notes-B")
         _ = try await fixture.clientA.enable(preset: "custom", path: dirA.path, label: "Notes", id: "notes")
         _ = try await fixture.clientB.enable(preset: "custom", path: dirB.path, label: "Notes", id: "notes")
+        try await pickEachOther(fixture)
 
         // A writes, syncs, B has it.
         try "hello from A".write(to: dirA.appendingPathComponent("a.md"), atomically: true, encoding: .utf8)
@@ -76,6 +77,7 @@ final class SynkClientTests: XCTestCase {
         let dirB = fixture.temporaryDirectory("notes-B")
         _ = try await fixture.clientA.enable(preset: "custom", path: dirA.path, label: "Notes", id: "notes")
         _ = try await fixture.clientB.enable(preset: "custom", path: dirB.path, label: "Notes", id: "notes")
+        try await pickEachOther(fixture)
         try "before".write(to: dirA.appendingPathComponent("a.md"), atomically: true, encoding: .utf8)
         try await fixture.clientA.sync()
         try await waitUntil("the first file to arrive at B") {
@@ -100,6 +102,16 @@ final class SynkClientTests: XCTestCase {
         try await waitUntil("the change to arrive after resuming") {
             (try? String(contentsOf: dirB.appendingPathComponent("a.md"), encoding: .utf8)) == "while paused"
         }
+    }
+
+    /// Has each daemon sync the notes library with the other: a library
+    /// syncs only with the devices picked for it (decision 0026).
+    private func pickEachOther(_ fixture: DaemonFixture) async throws {
+        let deviceA = try await fixture.clientA.status().deviceId
+        let deviceB = try await fixture.clientB.status().deviceId
+        let shared = try await fixture.clientA.share(libraryID: "notes", devices: [deviceB])
+        XCTAssertEqual(shared.shareWith ?? [], [deviceB], "A's notes don't list B after picking it")
+        _ = try await fixture.clientB.share(libraryID: "notes", devices: [deviceA])
     }
 
     /// The event stream carries what happens, like a pause.

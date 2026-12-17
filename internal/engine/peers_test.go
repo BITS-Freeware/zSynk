@@ -139,12 +139,17 @@ func TestShareWithNamesPairedDevices(t *testing.T) {
 		t.Fatal("an update without a list or every device stopped sharing with every device")
 	}
 
-	// A new library without a list or every device syncs with every
-	// device, as before.
+	// A new library without a list or every device syncs with no device
+	// until the user picks some (decision 0026).
 	fresh := config.Library{ID: "fresh", Preset: "custom", Path: filepath.Join(t.TempDir(), "fresh")}
 	must(t, a.EnableLibrary(fresh))
-	if got, _ := a.Library("fresh"); !got.ShareAll {
-		t.Fatal("a new library without a list doesn't sync with every device")
+	if got, _ := a.Library("fresh"); got.ShareAll || got.ShareWith == nil || len(got.ShareWith) != 0 {
+		t.Fatalf("a new library without a list: every device %v, list %q; want an empty list", got.ShareAll, got.ShareWith)
+	}
+	for _, d := range []*Node{b, c} {
+		if err := a.shared("fresh", d.Device.DeviceID); !errors.Is(err, ErrNotShared) {
+			t.Fatalf("a new library without a list syncs with %s: %v", d.Device.Name, err)
+		}
 	}
 }
 
@@ -465,3 +470,46 @@ func (l *listenerOf) Accept() (net.Conn, error) {
 func (l *listenerOf) Close() error { return nil }
 
 func (l *listenerOf) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+
+// ShareLibrary sets the devices a library syncs with, and nothing else
+// about it: the user ticks them, one by one or all.
+func TestShareLibrarySetsItsDevices(t *testing.T) {
+	a, b, c := openNode(t, "Mac"), openNode(t, "iPhone"), openNode(t, "iPad")
+	must(t, Pair(a, b))
+	must(t, Pair(a, c))
+	dir := filepath.Join(t.TempDir(), "notes")
+	must(t, a.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Label: "Notes", Path: dir, Ignore: []string{"drafts/"}}))
+	syncsWith := func() []string {
+		var out []string
+		for _, d := range []*Node{b, c} {
+			if a.shared("notes", d.Device.DeviceID) == nil {
+				out = append(out, d.Device.Name)
+			}
+		}
+		return out
+	}
+	if got := syncsWith(); len(got) != 0 {
+		t.Fatalf("a new library syncs with %q before any device is picked", got)
+	}
+	must(t, a.ShareLibrary("notes", false, []string{strings.ToLower(b.Device.DeviceID)}))
+	if got := syncsWith(); !slices.Equal(got, []string{"iPhone"}) {
+		t.Fatalf("syncs with %q; want the iPhone", got)
+	}
+	if l, _ := a.Library("notes"); l.Label != "Notes" || l.Path != dir || !slices.Equal(l.Ignore, []string{"drafts/"}) {
+		t.Fatalf("sharing changed the library: %+v", l)
+	}
+	must(t, a.ShareLibrary("notes", true, nil))
+	if got := syncsWith(); len(got) != 2 {
+		t.Fatalf("every device: syncs with %q", got)
+	}
+	must(t, a.ShareLibrary("notes", false, nil))
+	if got := syncsWith(); len(got) != 0 {
+		t.Fatalf("no devices: syncs with %q", got)
+	}
+	if err := a.ShareLibrary("notes", false, []string{"ABCD-EFGH-JKMN-PQRS"}); !errors.Is(err, ErrInvalidLibrary) {
+		t.Fatalf("a device that isn't paired: %v", err)
+	}
+	if err := a.ShareLibrary("other", false, nil); !errors.Is(err, ErrUnknownLibrary) {
+		t.Fatalf("a library that doesn't exist: %v", err)
+	}
+}

@@ -19,8 +19,8 @@ func pairedLibrary(t *testing.T) (a, b *Node, dirA, dirB string) {
 	must(t, Pair(a, b))
 	dirA = filepath.Join(t.TempDir(), "notes")
 	dirB = filepath.Join(t.TempDir(), "notes")
-	must(t, a.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Label: "n", Path: dirA}))
-	must(t, b.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Label: "n", Path: dirB}))
+	must(t, a.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Label: "n", Path: dirA, ShareAll: true}))
+	must(t, b.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Label: "n", Path: dirB, ShareAll: true}))
 	return a, b, dirA, dirB
 }
 

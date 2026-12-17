@@ -139,6 +139,20 @@ func (c *Client) RestoreVersion(id, path, version string) (vault.Version, error)
 	return out.Restored, err
 }
 
+// ShareLibrary sets the devices a library syncs with: every paired
+// device, now and later, with all; otherwise those listed, where none is
+// an empty list.
+func (c *Client) ShareLibrary(id string, all bool, devices []string) (config.Library, error) {
+	var out config.Library
+	err := c.do(http.MethodPost, "/v1/libraries/"+url.PathEscape(id)+"/devices", devicesBody{ShareAll: all, ShareWith: orEmpty(devices)}, &out)
+	return out, err
+}
+
+type devicesBody struct {
+	ShareAll  bool     `json:"shareAll,omitempty"`
+	ShareWith []string `json:"shareWith"`
+}
+
 // SetLibraryIgnore replaces a library's ignore patterns on the daemon.
 // Selective sync is per device: these patterns apply on this device only.
 func (c *Client) SetLibraryIgnore(id string, ignore []string) (config.Library, error) {

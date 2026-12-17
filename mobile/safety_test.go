@@ -29,6 +29,7 @@ func pairedPhone(t *testing.T, count int) (mac, phone *Synk, macDir, phoneDir st
 			t.Fatalf("AddLibrary: %s", out)
 		}
 	}
+	pick(t, "obsidian", mac, phone)
 	for i := 0; i < count; i++ {
 		if err := writeFile(filepath.Join(macDir, note(i)), fmt.Sprintf("note %d\n", i)); err != nil {
 			t.Fatal(err)

@@ -393,16 +393,18 @@ func cmdEnable(args []string) error {
 		return err
 	}
 	fmt.Printf("Enabled %s at %s\n", lib.Label, lib.Path)
+	if !lib.ShareAll && len(lib.ShareWith) == 0 {
+		fmt.Printf("It syncs with no device yet. Pick devices with synk enable --preset %s --id %s --share-with DEVICE,... (synk status lists them).\n", lib.Preset, lib.ID)
+	}
 	if p.Warning != "" {
 		fmt.Printf("Note: %s\n", p.Warning)
 	}
 	return nil
 }
 
-// shareList reads --share-with: device IDs, or all. Without it, a library
-// that's already enabled keeps its list.
 // shareList reads --share-with: device IDs, all (every paired device, now
-// and later), or none. Empty leaves the choice to the daemon.
+// and later), or none. Empty keeps an enabled library's devices, and
+// leaves a new one syncing with none.
 func shareList(s string) (ids []string, all bool, err error) {
 	switch s {
 	case "":

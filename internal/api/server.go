@@ -58,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/libraries/{id}/versions", s.versions)
 	mux.HandleFunc("POST /v1/libraries/{id}/versions/restore", s.restoreVersion)
 	mux.HandleFunc("POST /v1/libraries/{id}/ignore", s.setIgnore)
+	mux.HandleFunc("POST /v1/libraries/{id}/devices", s.shareLibrary)
 	mux.HandleFunc("POST /v1/libraries/{id}/pause", s.pauseLibrary)
 	mux.HandleFunc("POST /v1/libraries/{id}/resume", s.resumeLibrary)
 	mux.HandleFunc("DELETE /v1/libraries/{id}", s.removeLibrary)
@@ -502,6 +503,23 @@ func (s *Server) setIgnore(w http.ResponseWriter, r *http.Request) {
 	}
 	lib, _ := s.Node.Library(id)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "library": lib})
+}
+
+// shareLibrary sets the devices a library syncs with: every paired
+// device with shareAll, or those shareWith lists. A body with neither
+// picks none, since a library syncs only with devices the user picks.
+func (s *Server) shareLibrary(w http.ResponseWriter, r *http.Request) {
+	var body devicesBody
+	if !decode(w, r, &body) {
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.Node.ShareLibrary(id, body.ShareAll, body.ShareWith); err != nil {
+		writeEngineError(w, err, http.StatusInternalServerError)
+		return
+	}
+	lib, _ := s.Node.Library(id)
+	writeJSON(w, http.StatusOK, lib)
 }
 
 // pauseLibrary stops syncing a library until it's resumed. Its files

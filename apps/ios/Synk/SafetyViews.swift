@@ -19,6 +19,7 @@ struct LibraryView: View {
     var body: some View {
         List {
             if let library {
+                devicesSection(library)
                 HeldDeletesSection(library: library)
                 historySection
                 heldCopiesSection(library)
@@ -54,6 +55,27 @@ struct LibraryView: View {
         await model.refresh()
         guard let library else { return }
         versions = await model.versions(of: library)
+    }
+
+    /// The devices the library syncs with. It syncs with none until the
+    /// user picks some (decision 0026).
+    private func devicesSection(_ library: LibraryState) -> some View {
+        Section {
+            let peers = model.status?.peers ?? []
+            if peers.isEmpty {
+                Text("Pair with a Mac first.").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(peers) { peer in
+                Toggle(peer.name, isOn: Binding(
+                    get: { model.syncs(library, with: peer) },
+                    set: { on in Task { await model.setSyncs(library, with: peer, on) } }
+                ))
+            }
+        } header: {
+            Text("Syncs with")
+        } footer: {
+            Text("This library syncs only with the devices you pick. Pick it on the other device too.")
+        }
     }
 
     private var historySection: some View {

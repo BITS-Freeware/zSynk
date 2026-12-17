@@ -65,6 +65,7 @@ struct StatusPane: View {
                                 Text("\(lib.files) items · \(lib.path)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                LibraryDevicesMenu(library: lib)
                             }
                         }
                     }
@@ -143,7 +144,11 @@ struct DevicesPane: View {
             .buttonStyle(.borderedProminent)
             if let s = model.status {
                 ForEach(s.peers) { p in
-                    Label(p.name, systemImage: "iphone")
+                    HStack {
+                        Label(p.name, systemImage: "iphone")
+                        Spacer()
+                        PeerLibrariesMenu(peer: p)
+                    }
                 }
             }
             Spacer()
@@ -169,5 +174,67 @@ struct MenuStatus: View {
         .padding()
         .frame(width: 280)
         .task { await model.refresh() }
+    }
+}
+
+/// The devices a library syncs with, and a menu to pick them. A library
+/// syncs with no device until the user picks some (decision 0026).
+struct LibraryDevicesMenu: View {
+    @EnvironmentObject var model: SynkModel
+    let library: LibraryState
+
+    var body: some View {
+        let peers = model.status?.peers ?? []
+        Menu {
+            if peers.isEmpty {
+                Text("Pair a device first")
+            }
+            ForEach(peers) { peer in
+                Toggle(peer.name, isOn: Binding(
+                    get: { model.syncs(library, with: peer) },
+                    set: { on in Task { await model.setSyncs(library, with: peer, on) } }
+                ))
+            }
+        } label: {
+            Text(summary(peers))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .font(.caption)
+    }
+
+    private func summary(_ peers: [SynkPeer]) -> String {
+        let names = peers.filter { model.syncs(library, with: $0) }.map(\.name)
+        return names.isEmpty ? "Syncs with no device yet. Pick devices"
+            : "Syncs with " + names.formatted(.list(type: .and))
+    }
+}
+
+/// The libraries a paired device syncs, and a menu to pick them. A newly
+/// paired device syncs nothing until the user picks libraries for it.
+struct PeerLibrariesMenu: View {
+    @EnvironmentObject var model: SynkModel
+    let peer: SynkPeer
+
+    var body: some View {
+        let libraries = model.status?.libraries ?? []
+        Menu {
+            if libraries.isEmpty {
+                Text("Add a library first")
+            }
+            ForEach(libraries) { library in
+                Toggle(library.label, isOn: Binding(
+                    get: { model.syncs(library, with: peer) },
+                    set: { on in Task { await model.setSyncs(library, with: peer, on) } }
+                ))
+            }
+        } label: {
+            let count = libraries.filter { model.syncs($0, with: peer) }.count
+            Text(count == 0 ? "Syncs no library yet. Pick libraries" : "Syncs \(count) of \(libraries.count) libraries")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
     }
 }

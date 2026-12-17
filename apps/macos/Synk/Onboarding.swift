@@ -147,6 +147,23 @@ struct OnboardingView: View {
                 .font(.headline)
             BonjourDiscoveryView()
 
+            if let peers = model.status?.peers, !peers.isEmpty {
+                Divider()
+                    .padding(.vertical, 4)
+                Text("Pick what each device syncs")
+                    .font(.headline)
+                Text("A device syncs only the libraries you pick for it.")
+                    .foregroundStyle(.secondary)
+                ForEach(peers) { peer in
+                    HStack {
+                        Label(peer.name, systemImage: "iphone")
+                        Spacer()
+                        PeerLibrariesMenu(peer: peer)
+                    }
+                    .frame(maxWidth: 500)
+                }
+            }
+
             Spacer()
         }
         .padding()

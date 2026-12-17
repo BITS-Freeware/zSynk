@@ -13,7 +13,7 @@ import (
 // libraryAt enables a library on n in the folder dir.
 func libraryAt(t *testing.T, n *Node, id, dir string) string {
 	t.Helper()
-	must(t, n.EnableLibrary(config.Library{ID: id, Preset: "custom", Path: dir}))
+	must(t, n.EnableLibrary(config.Library{ID: id, Preset: "custom", Path: dir, ShareAll: true}))
 	return dir
 }
 

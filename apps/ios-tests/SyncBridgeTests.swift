@@ -41,6 +41,10 @@ final class SyncBridgeTests: XCTestCase {
         XCTAssertEqual(macLibrary.path, macFolder.path)
         _ = try decodeBridge(phone.addLibrary("obsidian", label: "", path: phoneFolder.path)) as SynkLibrary
 
+        // A library syncs only with the devices picked for it, on each side.
+        _ = try decodeBridge(mac.setLibraryDevices("obsidian", devices: "[\"\(phoneStatus.deviceId)\"]")) as SynkLibrary
+        _ = try decodeBridge(phone.setLibraryDevices("obsidian", devices: "[\"\(offer.deviceId)\"]")) as SynkLibrary
+
         // Mac writes, phone pulls through the app's Sync now call.
         try Data("# from the Mac\n".utf8).write(to: macFolder.appendingPathComponent("note.md"))
         try phone.syncNow()

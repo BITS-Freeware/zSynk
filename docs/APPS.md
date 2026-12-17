@@ -13,6 +13,8 @@ zSynk hides folder hunting. Each preset knows where the app usually keeps files,
 | Drafts | Managed folder | Drafts’ database is not a folder; point an action at zSynk. |
 | Any folder | User-picked | Packages still detected by extension. |
 
+A library syncs only with the devices you pick for it, on each device: on the Mac from the library's "Syncs with" menu or the device's menu under Devices, and on the phone from the library's page. A new library, and a newly paired device, sync nothing until you pick.
+
 ## iCloud
 
 Managed libraries live in `~/zSynk`, outside Documents and Desktop. When iCloud's Desktop & Documents Folders option is on, everything in those two folders is in iCloud Drive, and zSynk can't tell yet, so it can't refuse them: keep libraries you pick yourself outside Documents and Desktop if that option is on.
