@@ -454,6 +454,9 @@ func Diagnose(st engine.Status) Report {
 		case n > 1:
 			say("%d files aren't downloaded to this device, so they don't sync until they are. The first is %s", n, l.Placeholders[0])
 		}
+		if l.Entries > engine.MaxIndexEntries/4*3 {
+			say("its index holds %d paths, %d of them deletes it remembers. A device reads at most %d, and past that the library stops syncing", l.Entries, l.Deleted, engine.MaxIndexEntries)
+		}
 		for _, d := range l.Devices {
 			switch {
 			case d.Failures == 1:

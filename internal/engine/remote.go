@@ -9,6 +9,11 @@ import (
 	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
+// MaxIndexEntries is how many paths a device reads in a peer's index,
+// files and the deletes it remembers together. A library whose index
+// holds more stops syncing.
+const MaxIndexEntries = maxRemoteEntries
+
 // Limits on what a peer's index may contain.
 const (
 	maxRemoteEntries = 1 << 20

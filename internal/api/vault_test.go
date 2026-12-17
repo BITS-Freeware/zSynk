@@ -65,3 +65,18 @@ func TestDiagnoseVaultOverItsLimit(t *testing.T) {
 		t.Fatalf("issues %q", r.Issues)
 	}
 }
+
+// Doctor says when a library's index nears what a peer reads, deletes it
+// remembers included, before syncing it stops.
+func TestDiagnoseIndexNearingWhatPeersRead(t *testing.T) {
+	lib := func(entries, deleted int) engine.LibraryState {
+		return engine.LibraryState{Library: config.Library{ID: "notes", Label: "Notes", Path: t.TempDir()}, Entries: entries, Deleted: deleted}
+	}
+	if r := Diagnose(engine.Status{Libraries: []engine.LibraryState{lib(engine.MaxIndexEntries/2, 1000)}}); !r.OK {
+		t.Errorf("half full: %q", r.Issues)
+	}
+	r := Diagnose(engine.Status{Libraries: []engine.LibraryState{lib(engine.MaxIndexEntries-10, 600_000)}})
+	if r.OK || len(r.Issues) != 1 || !strings.Contains(r.Issues[0], "600000 of them deletes") {
+		t.Fatalf("nearly full: %q", r.Issues)
+	}
+}
