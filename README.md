@@ -139,7 +139,8 @@ plain text in the data directory.
 (Argon2id). Every file is self-describing — sealed files carry a magic
 header, plain files read as before — so a crash mid-migration leaves a
 mixed store that still opens. The passphrase is never stored; a small
-check file verifies it before anything is read.
+check file verifies it before anything is read. Spaces at either end of
+the passphrase don't count, however it's given.
 
 ```bash
 ./bin/synk encrypt                          # prompt twice

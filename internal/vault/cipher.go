@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 	"golang.org/x/crypto/argon2"
@@ -76,9 +77,11 @@ var defaultArgon = argonParams{argonTime, argonMemory, argonThreads}
 
 // deriveKey turns a passphrase and a salt into an AES-256 key. Same
 // passphrase, salt, and parameters, same key; anything else, a different
-// key.
+// key. Spaces at either end of the passphrase don't count: every way in
+// (the CLI's flag and prompt, the API, the environment) may keep or drop
+// them, so the one rule lives here.
 func deriveKey(pass string, salt []byte, p argonParams) []byte {
-	return argon2.IDKey([]byte(pass), salt, p.time, p.memory, p.threads, keyBytes)
+	return argon2.IDKey([]byte(strings.TrimSpace(pass)), salt, p.time, p.memory, p.threads, keyBytes)
 }
 
 // chunkNonce derives the nonce of one chunk from the file's random base.
@@ -179,6 +182,26 @@ func sealBytes(key, plain []byte) ([]byte, error) {
 	return out, nil
 }
 
+// plainLength returns how many plaintext bytes an envelope body of n bytes
+// holds: every chunk but the last is chunkBytes and 16 bytes of tag, and
+// there's always at least one. A size no sealing makes is not ok. Unlike
+// the header's length field, this comes from what opening authenticates,
+// so it's what sizes memory and counts toward the vault's size.
+func plainLength(n int64) (int64, bool) {
+	const sealedChunk = chunkBytes + 16
+	if n < 16 {
+		return 0, false
+	}
+	full, rem := n/sealedChunk, n%sealedChunk
+	switch {
+	case rem == 0:
+		return full * chunkBytes, true
+	case rem < 16:
+		return 0, false
+	}
+	return full*chunkBytes + rem - 16, true
+}
+
 // openBytes opens what sealBytes produced. Anything that fails the magic,
 // the length, or authentication is refused.
 func openBytes(key, raw []byte) ([]byte, error) {
@@ -196,7 +219,11 @@ func openBytes(key, raw []byte) ([]byte, error) {
 	base := raw[len(envelopeMagic) : len(envelopeMagic)+32]
 	want := binary.BigEndian.Uint64(raw[head-8 : head])
 	body := raw[head:]
-	plain := make([]byte, 0, int(want))
+	have, ok := plainLength(int64(len(body)))
+	if !ok || uint64(have) != want {
+		return nil, fmt.Errorf("vault: envelope header says %d bytes, but its chunks can't hold that", want)
+	}
+	plain := make([]byte, 0, have)
 	for off, i := 0, uint64(0); off < len(body); off, i = off+chunkBytes+16, i+1 {
 		end := off + chunkBytes + 16
 		if end > len(body) {

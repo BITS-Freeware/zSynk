@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,4 +227,61 @@ func sha256File(t *testing.T, path string) string {
 	}
 	sum := h.Sum(nil)
 	return hexOf([sha256.Size]byte(sum))
+}
+
+// setLength writes n as the plaintext length in a sealed envelope's
+// header, as damage or tampering would.
+func setLength(raw []byte, n uint64) {
+	binary.BigEndian.PutUint64(raw[len(envelopeMagic)+32:], n)
+}
+
+// An envelope's length field isn't authenticated, so nothing trusts it
+// to size memory: a damaged one is an error, not a crash (the audit's S8).
+func TestOpenBytesRefusesALengthItCantHold(t *testing.T) {
+	key := mustKey(t)
+	raw, err := sealBytes(key, []byte(`{"reason":"pre-delete"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []uint64{math.MaxUint64, math.MaxInt64, 1 << 40, 3} {
+		setLength(raw, n)
+		if _, err := openBytes(key, raw); err == nil {
+			t.Fatalf("opened an envelope whose header says %d bytes", n)
+		}
+	}
+}
+
+// What a sealed file holds is counted from its chunks, which opening it
+// authenticates, not from the header's length (the audit's S8).
+func TestSealedLengthComesFromTheChunks(t *testing.T) {
+	key := mustKey(t)
+	dir := t.TempDir()
+	for _, size := range []int{0, 1, chunkBytes - 1, chunkBytes, chunkBytes + 1, 2*chunkBytes + 7} {
+		p := filepath.Join(dir, fmt.Sprintf("sealed-%d", size))
+		if _, err := sealFile(key, bytes.NewReader(make([]byte, size)), p); err != nil {
+			t.Fatal(err)
+		}
+		if n, ok := sealedPlainLength(p); !ok || n != int64(size) {
+			t.Fatalf("%d bytes: length %d, %v", size, n, ok)
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setLength(raw, math.MaxUint64)
+		if err := os.WriteFile(p, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, ok := sealedPlainLength(p); !ok || n != int64(size) {
+			t.Fatalf("%d bytes with a damaged header: length %d, %v", size, n, ok)
+		}
+	}
+	// A body no sealing could make isn't an envelope's.
+	bad := filepath.Join(dir, "bad")
+	if err := os.WriteFile(bad, append([]byte(envelopeMagic), make([]byte, 32+8+5)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sealedPlainLength(bad); ok {
+		t.Fatal("a 5-byte body read as an envelope")
+	}
 }
