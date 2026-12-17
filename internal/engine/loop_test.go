@@ -248,3 +248,35 @@ func bytesRead(t *testing.T) int64 {
 	t.Fatal("no rchar in /proc/self/io")
 	return 0
 }
+
+// Finding E9: the loop rescanned every library at every tick, holding the
+// node's lock, so a large library stalled status every few seconds. A
+// library nothing changed in waits for its watcher, or for rescanEvery.
+func TestLoopLeavesUnchangedLibrariesToTheWatcher(t *testing.T) {
+	tick(t, 10*time.Millisecond)
+	old := rescanEvery
+	rescanEvery = time.Hour
+	t.Cleanup(func() { rescanEvery = old })
+	n := openNode(t, "Mac")
+	dir := library(t, n, "notes")
+	writeFile(t, dir, "a.md", "a")
+	stop := run(t, n)
+	last := func() *scan.Result {
+		var r *scan.Result
+		locked(n, func() { r = n.scans["notes"] })
+		return r
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for last() == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	first := last()
+	if first == nil {
+		t.Fatal("the loop never scanned the library")
+	}
+	time.Sleep(30 * loopTick)
+	stop()
+	if last() != first {
+		t.Fatal("the loop rescanned a library nothing changed in")
+	}
+}
