@@ -37,12 +37,12 @@ zSynk is pre-release. The engine passes its test suite, including reproductions 
 | App catalog and discovery | Present |
 | Folder watch and peer catch-up | Present |
 | `synk` CLI and loopback API | Present; the API needs a bearer token and rejects browsers |
-| Kept versions and restore | Present (`synk versions`, `synk restore`) |
-| macOS SwiftUI app | Built and tested in CI against two real daemons; release signing machinery ready |
+| Kept versions and restore | Present (`synk versions`, `synk restore`, and each library's History in the Mac app) |
+| macOS SwiftUI app | Built and tested in CI against two real daemons; release signing machinery ready. Screens for history and restore, unpairing, the relay, ignore patterns, history limits, and encryption are new and not yet checked on a Mac |
 | iOS SwiftUI app | Builds for the simulator with the engine embedded; pairing, libraries, camera QR pairing and the read-only File Provider extension tested there |
 | Optional NAT relay | Self-hostable `synk-relay` binary with a Go client in the daemon (`synk relay wss://HOST` sets it); a Cloudflare Worker in `relay/worker` is the optional hosted convenience |
 | Selective sync | Present: per-device ignore patterns per library (`synk ignore`), never propagated as deletions ([decision 0015](docs/decisions/0015-selective-sync-is-per-device-ignore-patterns.md)) |
-| Encryption at rest | Present: the vault and the blob store seal under a passphrase (`synk encrypt`); a stolen disk yields ciphertext for those two stores, while the library folders stay plain files for their apps to open ([decision 0016](docs/decisions/0016-vault-and-blob-stores-are-encrypted-at-rest.md)) |
+| Encryption at rest | Present: the vault and the blob store seal under a passphrase (`synk encrypt`, or Settings in the Mac app, which keeps it in the keychain); a stolen disk yields ciphertext for those two stores, while the library folders stay plain files for their apps to open ([decision 0016](docs/decisions/0016-vault-and-blob-stores-are-encrypted-at-rest.md)) |
 | iOS background sync | Best effort: a flush when the app is backgrounded, then BGTaskScheduler refresh/processing tasks at the system's discretion; no push notifications, which would require a service of ours ([decision 0014](docs/decisions/0014-ios-background-sync-is-opportunistic.md)) |
 
 What comes next is in [ROADMAP.md](ROADMAP.md), and where the work stands is in [STATUS.md](STATUS.md).
@@ -138,8 +138,8 @@ plain text in the data directory.
 `synk encrypt` seals both under a key derived from a passphrase
 (Argon2id). Every file is self-describing — sealed files carry a magic
 header, plain files read as before — so a crash mid-migration leaves a
-mixed store that still opens. The passphrase is never stored; a small
-check file verifies it before anything is read. Spaces at either end of
+mixed store that still opens. The data folder never holds the
+passphrase; a small check file verifies it before anything is read. Spaces at either end of
 the passphrase don't count, however it's given.
 
 ```bash
@@ -149,7 +149,12 @@ the passphrase don't count, however it's given.
 ```
 
 A daemon that must start against an encrypted store sets
-`SYNK_VAULT_PASSPHRASE`. Losing the passphrase loses the local version
+`SYNK_VAULT_PASSPHRASE`, or reads the passphrase from the first line of
+standard input with `synk serve --passphrase-stdin`. The Mac app turns
+encryption on and off in Settings, keeps the passphrase in your login
+keychain, and hands it to the daemon that way
+([decision 0029](docs/decisions/0029-the-mac-app-keeps-the-passphrase-in-the-keychain.md)).
+Losing the passphrase loses the local version
 history and content; the other devices still hold their copies, so a
 re-pair and re-sync rebuilds the library. See
 [decision 0016](docs/decisions/0016-vault-and-blob-stores-are-encrypted-at-rest.md).

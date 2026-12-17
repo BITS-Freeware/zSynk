@@ -276,20 +276,3 @@ struct SettingsView: View {
         }
     }
 }
-
-extension SynkVersion {
-    /// Versions of different files can share an ID, so lists key them by
-    /// path too.
-    var listID: String { "\(path)\u{0}\(id)" }
-
-    /// Why the vault kept this version, in words.
-    var why: String {
-        switch reason {
-        case "pre-overwrite": return "before it was replaced"
-        case "pre-delete": return "before it was deleted"
-        case "pre-mass-delete":
-            return held == true ? "before a mass delete, kept until released" : "before a mass delete"
-        default: return reason
-        }
-    }
-}

@@ -370,3 +370,66 @@ func TestEncryptCommand(t *testing.T) {
 		t.Fatal("the vault is still encrypted after --off")
 	}
 }
+
+// The Mac app hands the daemon its passphrase on a pipe, one line, so
+// it is never in the environment or the arguments (the audit's A5).
+func TestReadPassphraseTakesTheFirstLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"correct horse\n":            "correct horse",
+		"  correct horse \r\nmore\n": "correct horse",
+		"correct horse":              "correct horse",
+	} {
+		got, err := readPassphrase(strings.NewReader(in))
+		if err != nil || got != want {
+			t.Errorf("readPassphrase(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "\n", "   \n", strings.Repeat("x", maxPassphraseBytes+1)} {
+		if got, err := readPassphrase(strings.NewReader(in)); err == nil {
+			t.Errorf("readPassphrase(%.20q…) = %q; want an error", in, got)
+		}
+	}
+}
+
+// synk serve --passphrase-stdin opens the data folder with what it reads,
+// and refuses before serving anything when that doesn't open the vault.
+func TestServeReadsThePassphraseFromStandardInput(t *testing.T) {
+	t.Setenv("SYNK_DIR", t.TempDir())
+	t.Setenv(engine.PassphraseEnv, "")
+	if _, err := output(t, func() error { return cmdEncrypt([]string{"--passphrase", "correct horse"}) }); err != nil {
+		t.Fatal(err)
+	}
+	serveWith := func(stdin string, args ...string) error {
+		t.Helper()
+		in, err := os.Create(filepath.Join(t.TempDir(), "stdin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		if _, err := in.WriteString(stdin); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := in.Seek(0, 0); err != nil {
+			t.Fatal(err)
+		}
+		saved := os.Stdin
+		os.Stdin = in
+		defer func() { os.Stdin = saved }()
+		_, err = output(t, func() error { return cmdServe(args) })
+		return err
+	}
+	if err := serveWith("wrong horse\n", "--passphrase-stdin"); !errors.Is(err, vault.ErrVaultLocked) {
+		t.Errorf("serve with the wrong passphrase on stdin: %v; want the vault locked", err)
+	}
+	if err := serveWith("", "--passphrase-stdin"); err == nil || !strings.Contains(err.Error(), "no passphrase") {
+		t.Errorf("serve with nothing on stdin: %v; want no passphrase", err)
+	}
+	// Without the flag, standard input is ignored and the environment
+	// has no passphrase either.
+	if err := serveWith("correct horse\n"); !errors.Is(err, vault.ErrVaultLocked) {
+		t.Errorf("serve without the flag: %v; want the vault locked", err)
+	}
+	if err := serveWith("", "extra"); err == nil || !strings.Contains(err.Error(), "unexpected argument") {
+		t.Errorf("serve with an extra argument: %v; want it refused", err)
+	}
+}

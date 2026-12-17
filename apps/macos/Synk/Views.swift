@@ -5,7 +5,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.showOnboarding {
+            if let unlock = model.unlock {
+                UnlockView(state: unlock)
+            } else if model.showOnboarding {
                 OnboardingView()
             } else {
                 NavigationSplitView {
@@ -16,13 +18,15 @@ struct RootView: View {
                         if hasConflicts {
                             NavigationLink("Conflicts") { ConflictCenter() }
                         }
-                        Divider()
-                        Section("Settings") {
-                            Toggle("Start at login", isOn: Binding(
-                                get: { model.loginEnabled },
-                                set: { model.toggleLogin($0) }
-                            ))
+                        if let libraries = model.status?.libraries, !libraries.isEmpty {
+                            Section("Libraries") {
+                                ForEach(libraries) { library in
+                                    NavigationLink(library.label) { LibraryPane(libraryID: library.libraryID) }
+                                }
+                            }
                         }
+                        Divider()
+                        NavigationLink("Settings") { SettingsPane() }
                     }
                     .navigationTitle("zSynk")
                     .listStyle(.sidebar)
@@ -122,6 +126,7 @@ struct ConfigState: Identifiable {
 
 struct DevicesPane: View {
     @EnvironmentObject var model: SynkModel
+    @State private var unpairing: SynkPeer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -148,12 +153,26 @@ struct DevicesPane: View {
                         Label(p.name, systemImage: "iphone")
                         Spacer()
                         PeerLibrariesMenu(peer: p)
+                        Button("Unpair…") { unpairing = p }
                     }
                 }
             }
+            MessageLines()
             Spacer()
         }
         .padding(28)
+        .confirmationDialog("Unpair this device?", isPresented: isUnpairing,
+                            titleVisibility: .visible, presenting: unpairing) { peer in
+            Button("Unpair \(peer.name)", role: .destructive) {
+                Task { await model.unpair(peer) }
+            }
+        } message: { _ in
+            Text("Nothing syncs with it any more, and it can't connect until you pair again. No files are removed.")
+        }
+    }
+
+    private var isUnpairing: Binding<Bool> {
+        Binding(get: { unpairing != nil }, set: { if !$0 { unpairing = nil } })
     }
 }
 
@@ -163,7 +182,9 @@ struct MenuStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("zSynk").font(.headline)
-            if let s = model.status {
+            if model.unlock != nil {
+                Text("Waiting for your encryption passphrase")
+            } else if let s = model.status {
                 Text(s.libraries.isEmpty ? "Pick apps to sync"
                     : "\(s.libraries.count) libraries · \(s.peers.count) devices")
             } else {

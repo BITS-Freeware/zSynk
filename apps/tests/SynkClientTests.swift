@@ -141,6 +141,46 @@ final class SynkClientTests: XCTestCase {
         XCTAssertEqual(pauseEvent?.library, "notes", "the event doesn't name the library")
     }
 
+    /// The settings and history screens reach the daemon: the relay, a
+    /// library's ignore patterns, how much history to keep, and releasing
+    /// what mass deletes left (the audit's A7).
+    func testSettingsAndHistoryReachTheDaemon() async throws {
+        let fixture = try await DaemonFixture(two: false)
+        defer { fixture.stop() }
+        let client = fixture.clientA
+
+        let relay = try await client.setRelay("wss://relay.example.com")
+        XCTAssertEqual(relay, "wss://relay.example.com")
+        let relaySet = try await client.status().relay
+        XCTAssertEqual(relaySet, "wss://relay.example.com")
+        let cleared = try await client.setRelay("")
+        XCTAssertEqual(cleared, "")
+        do {
+            _ = try await client.setRelay("http://relay.example.com")
+            XCTFail("a relay that isn't ws or wss was saved")
+        } catch let refused as SynkAPIError {
+            XCTAssertEqual(refused.status, 400)
+        }
+
+        let dir = fixture.temporaryDirectory("notes")
+        _ = try await client.enable(preset: "custom", path: dir.path, label: "Notes", id: "notes")
+        let ignored = try await client.setIgnore(libraryID: "notes", patterns: ["Archive/**", "*.tmp"])
+        XCTAssertEqual(ignored.id, "notes")
+        let listed = try await client.libraries().first { $0.libraryID == "notes" }
+        XCTAssertEqual(listed?.ignore ?? [], ["Archive/**", "*.tmp"])
+
+        let limits = VaultLimits(keepVersions: 0, maxAgeDays: 90, maxBytes: 0)
+        let state = try await client.setVaultLimits(limits)
+        XCTAssertEqual(state.limits, limits)
+        let read = try await client.vault()
+        XCTAssertEqual(read.limits, limits, "the limits didn't stay set")
+        let released = try await client.releaseVault(libraryID: "notes")
+        XCTAssertEqual(released, 0)
+
+        let versions = try await client.versions(libraryID: "notes")
+        XCTAssertTrue(versions.isEmpty, "a new library has versions: \(versions)")
+    }
+
     /// A synk://pair link parses, as the Go side writes it.
     func testPairLinkParsing() {
         let raw = "synk://pair?v=2&code=ABCD-EFGH-JKLM-NPQR&token=abcdef0123456789&fp=01%3AAB" +
@@ -276,7 +316,7 @@ final class DaemonFixture {
         XCTFail("the daemon didn't answer /v1/health in 10 s: \(String(describing: lastError))")
     }
 
-    private static func freePort() throws -> Int {
+    static func freePort() throws -> Int {
         let sock = socket(AF_INET, SOCK_STREAM, 0)
         guard sock >= 0 else {
             throw SynkAPIError(status: 0, message: "couldn't open a socket to find a free port")

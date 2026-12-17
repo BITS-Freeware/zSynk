@@ -60,8 +60,11 @@ passphrase.
   terminal when the flag is omitted), `POST /v1/config/encryption/enable`
   and `POST /v1/config/encryption/disable` with a `{"passphrase"}` body,
   and `vaultEncrypted` in the status. A daemon that must start against an
-  encrypted store sets `SYNK_VAULT_PASSPHRASE`. The passphrase is never
-  stored; only the salt and the sealed check value are.
+  encrypted store sets `SYNK_VAULT_PASSPHRASE`, or reads the passphrase
+  from standard input with `synk serve --passphrase-stdin`. zSynk's store
+  never holds the passphrase; only the salt and the sealed check value
+  are. The Mac app keeps it in the login keychain
+  ([decision 0029](0029-the-mac-app-keeps-the-passphrase-in-the-keychain.md)).
 - **Dependencies.** `golang.org/x/crypto` (Argon2id) and `golang.org/x/term`
   (the non-echoing prompt). Both are maintained, permissively licensed,
   and security-relevant, which is why this record exists.

@@ -22,6 +22,13 @@ struct SynkApp: App {
     }
 }
 
+/// Why the daemon waits for the encryption passphrase, and whether the
+/// keychain holds one that didn't work.
+struct UnlockState: Equatable {
+    var message: String?
+    var hasSaved: Bool
+}
+
 @MainActor
 final class SynkModel: NSObject, ObservableObject {
     @Published var status: SynkStatus?
@@ -34,29 +41,97 @@ final class SynkModel: NSObject, ObservableObject {
     /// What happened most recently, newest first, from the event stream.
     @Published var events: [SynkEvent] = []
     @Published var showOnboarding = false
+    /// Set while the daemon waits for the encryption passphrase.
+    @Published var unlock: UnlockState?
+    /// What the last action did, when it worked.
+    @Published var notice: String?
 
-    private let daemon = Daemon()
-    private var client: SynkClient?
+    let daemon = Daemon()
+    private(set) var client: SynkClient?
     private var eventsTask: Task<Void, Never>?
+
+    /// Where this Mac keeps the encryption passphrase (decision 0029).
+    var savedPassphrase: VaultPassphrase {
+        VaultPassphrase(dataDirectory: daemon.dataDirectory)
+    }
 
     /// Brings the daemon up and starts following what it reports. Does
     /// nothing while running under XCTest: tests manage their own daemons,
     /// and the app must not touch anyone's real data folder from a test.
+    /// When the versions are encrypted, the daemon starts with the
+    /// passphrase from the keychain, or waits for the user to type it.
     func start() async {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
+        if let client = await daemon.running() {
+            await connected(client)
+            return
+        }
+        var saved: String?
         do {
-            let client = try await daemon.startIfNeeded()
-            self.client = client
-            daemonUp = true
-            error = nil
-            await refresh()
-            followEvents(client)
+            saved = try savedPassphrase.read()
+        } catch {
+            self.error = error.localizedDescription
+        }
+        if saved == nil && daemon.vaultEncrypted {
+            daemonUp = false
+            unlock = UnlockState(message: nil, hasSaved: false)
+            return
+        }
+        await launch(passphrase: saved, saving: false)
+    }
+
+    /// Starts the daemon with the passphrase the user typed, and keeps it
+    /// in the keychain once it has opened the versions.
+    func unlock(with typed: String) async {
+        let passphrase = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !passphrase.isEmpty else { return }
+        await launch(passphrase: passphrase, saving: true)
+    }
+
+    /// Removes the saved passphrase, for a data folder whose encryption
+    /// was turned off with the synk command, and starts again.
+    func forgetSavedPassphrase() async {
+        do {
+            try savedPassphrase.forget()
+        } catch {
+            unlock?.message = error.localizedDescription
+            return
+        }
+        unlock = nil
+        await start()
+    }
+
+    private func launch(passphrase: String?, saving: Bool) async {
+        do {
+            let client = try await daemon.startIfNeeded(passphrase: passphrase)
+            unlock = nil
+            await connected(client)
+            if saving, let passphrase {
+                do {
+                    try savedPassphrase.save(passphrase)
+                } catch {
+                    self.error = "zSynk is running, but the keychain didn't keep the passphrase, "
+                        + "so you'll be asked for it again. \(error.localizedDescription)"
+                }
+            }
+        } catch let exit as DaemonExit where exit.vaultLocked || exit.vaultNotEncrypted {
+            daemonUp = false
+            let hasSaved = (try? savedPassphrase.read()) != nil
+            unlock = UnlockState(message: exit.localizedDescription, hasSaved: hasSaved)
         } catch {
             daemonUp = false
             self.error = error.localizedDescription
         }
+    }
+
+    private func connected(_ client: SynkClient) async {
+        self.client = client
+        daemonUp = true
+        error = nil
+        await refresh()
+        followEvents(client)
     }
 
     private func followEvents(_ client: SynkClient) {
@@ -81,7 +156,9 @@ final class SynkModel: NSObject, ObservableObject {
 
     func refresh() async {
         guard let client else {
-            await start()
+            if unlock == nil {
+                await start()
+            }
             return
         }
         do {

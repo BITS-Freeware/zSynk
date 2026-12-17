@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,7 +104,7 @@ func usage() {
 
 Usage:
   synk init [--name NAME]
-  synk serve [-v]
+  synk serve [-v] [--passphrase-stdin]
   synk status
   synk apps
   synk enable --preset ID [--path DIR] [--id ID] [--label LABEL] [--share-with DEVICE,...|all|none]
@@ -165,6 +166,28 @@ func openNode(name string) (*engine.Node, error) {
 		name, _ = os.Hostname()
 	}
 	return engine.Open(dataDir(), name)
+}
+
+// maxPassphraseBytes bounds the line --passphrase-stdin reads.
+const maxPassphraseBytes = 4096
+
+// readPassphrase reads a passphrase from the first line of r, which is
+// how the Mac app hands the daemon the passphrase it keeps in the
+// keychain: a pipe, so it is never in the environment or the arguments,
+// where other programs can see it. Spaces at either end don't count.
+func readPassphrase(r io.Reader) (string, error) {
+	line, err := bufio.NewReader(io.LimitReader(r, maxPassphraseBytes+1)).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", fmt.Errorf("serve: reading the passphrase: %w", err)
+	}
+	if len(line) > maxPassphraseBytes {
+		return "", errors.New("serve: the passphrase on standard input is too long")
+	}
+	pass := strings.TrimSpace(line)
+	if pass == "" {
+		return "", errors.New("serve: no passphrase on standard input")
+	}
+	return pass, nil
 }
 
 // target is how a command reaches Synk: the node itself, or, while
@@ -264,8 +287,21 @@ func openLog(n *engine.Node, level slog.Level, also io.Writer) (*logfile.File, e
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	verbose := fs.Bool("v", false, "log every sync, not only changes and problems")
+	fromStdin := fs.Bool("passphrase-stdin", false,
+		"read the encrypted vault's passphrase from the first line of standard input")
 	_ = fs.Parse(args)
-	n, err := openNode("")
+	if fs.NArg() > 0 {
+		return fmt.Errorf("serve: unexpected argument %q", fs.Arg(0))
+	}
+	pass := os.Getenv(engine.PassphraseEnv)
+	if *fromStdin {
+		var err error
+		if pass, err = readPassphrase(os.Stdin); err != nil {
+			return err
+		}
+	}
+	name, _ := os.Hostname()
+	n, err := engine.OpenWithPassphrase(dataDir(), name, pass)
 	if err != nil {
 		return err
 	}
@@ -808,7 +844,8 @@ func cmdEncrypt(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("Vault encrypted. Start the daemon with SYNK_VAULT_PASSPHRASE set.")
+	fmt.Println("Vault encrypted. Start the daemon with SYNK_VAULT_PASSPHRASE set, or the passphrase on " +
+		"standard input with synk serve --passphrase-stdin.")
 	return nil
 }
 

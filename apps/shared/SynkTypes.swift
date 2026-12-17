@@ -15,6 +15,8 @@ struct SynkStatus: Codable {
     let api: String?
     /// The relay this device dials when a direct connection fails.
     let relay: String?
+    /// Whether the versions and copies the device keeps are encrypted.
+    let vaultEncrypted: Bool?
     let vault: VaultState?
     let libraries: [LibraryState]
     let peers: [SynkPeer]
@@ -70,11 +72,13 @@ struct LibraryState: Codable, Identifiable {
     let skipped: [String]?
     let busy: [String]?
     let error: String?
+    /// This device's own ignore patterns for the library.
+    let ignore: [String]?
 
     enum CodingKeys: String, CodingKey {
         case libraryID = "id"
         case preset, label, path, paused, files, devices
-        case heldDeletes, placeholders, scanErrors, skipped, busy, error
+        case heldDeletes, placeholders, scanErrors, skipped, busy, error, ignore
     }
 }
 
@@ -171,6 +175,23 @@ struct SynkEvent: Codable, Identifiable {
     let message: String
 
     var id: String { "\(at.timeIntervalSince1970)-\(kind)-\(message)" }
+}
+
+extension SynkVersion {
+    /// Versions of different files can share an ID, so lists key them by
+    /// path too.
+    var listID: String { "\(path)\u{0}\(id)" }
+
+    /// Why the vault kept this version, in words.
+    var why: String {
+        switch reason {
+        case "pre-overwrite": return "before it was replaced"
+        case "pre-delete": return "before it was deleted"
+        case "pre-mass-delete":
+            return held == true ? "before a mass delete, kept until released" : "before a mass delete"
+        default: return reason
+        }
+    }
 }
 
 /// What `deletes/restore` answers: the files it put back, and why some

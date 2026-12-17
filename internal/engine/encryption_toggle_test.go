@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,5 +108,45 @@ func TestAnInterruptedEncryptFinishes(t *testing.T) {
 	}
 	if err := m.EnableVaultEncryption("correct horse"); err == nil {
 		t.Fatal("turning a finished encryption on again was accepted")
+	}
+}
+
+// A caller with the passphrase in hand, like the Mac app's daemon reading
+// it from a pipe, opens an encrypted node without the environment. The
+// rules are the environment's: the wrong passphrase or none is refused,
+// and so is a passphrase for a vault that isn't encrypted, so a missing
+// key check can't quietly turn encryption off (the 2026-12-17 audit's A5).
+func TestOpenWithPassphraseNeedsNoEnvironment(t *testing.T) {
+	t.Setenv(PassphraseEnv, "")
+	n := openNode(t, "Mac")
+	dir := n.DataDir
+	must(t, n.EnableVaultEncryption("correct horse"))
+	must(t, n.Close())
+
+	m, err := OpenWithPassphrase(dir, "Mac", "  correct horse ")
+	if err != nil {
+		t.Fatalf("the right passphrase didn't open the node: %v", err)
+	}
+	if !m.Status().VaultEncrypted {
+		t.Fatal("the node opened with its passphrase doesn't report encryption")
+	}
+	must(t, m.Close())
+
+	for _, pass := range []string{"wrong horse", ""} {
+		if m, err := OpenWithPassphrase(dir, "Mac", pass); !errors.Is(err, vault.ErrVaultLocked) {
+			if m != nil {
+				_ = m.Close()
+			}
+			t.Fatalf("passphrase %q opened an encrypted node, or failed otherwise: %v", pass, err)
+		}
+	}
+
+	m, err = OpenWithPassphrase(dir, "Mac", "correct horse")
+	must(t, err)
+	must(t, m.DisableVaultEncryption("correct horse"))
+	must(t, m.Close())
+	if m, err := OpenWithPassphrase(dir, "Mac", "correct horse"); err == nil {
+		_ = m.Close()
+		t.Fatal("a passphrase opened a vault that isn't encrypted")
 	}
 }
