@@ -739,7 +739,7 @@ func (s *Server) getLogin(w http.ResponseWriter, r *http.Request) {
 
 // disableLogin removes the login item.
 func (s *Server) disableLogin(w http.ResponseWriter, r *http.Request) {
-	if !decode(w, r, struct{}{}) {
+	if !decode(w, r, &struct{}{}) {
 		return
 	}
 	if err := s.Node.DisableLogin(); err != nil {

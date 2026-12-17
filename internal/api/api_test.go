@@ -174,6 +174,18 @@ func TestDisableLogin(t *testing.T) {
 	}
 }
 
+// A body on DELETE /v1/login is read like any other: an empty object is
+// fine, and a field the endpoint doesn't take is an error (the audit's S5).
+func TestDisableLoginReadsItsBody(t *testing.T) {
+	s := newServer(t, "Mac")
+	if w := serve(s, request(s, http.MethodDelete, "/v1/login", `{}`)); w.Code != http.StatusOK {
+		t.Fatalf("empty object: %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := serve(s, request(s, http.MethodDelete, "/v1/login", `{"enabled":true}`)); w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field: %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
 func TestLoginEndpointsNeedToken(t *testing.T) {
 	s := newServer(t, "Mac")
 
