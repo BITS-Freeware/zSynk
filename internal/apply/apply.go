@@ -1,9 +1,9 @@
 // Package apply changes files in a library to match reconciled ops.
 //
 // Every file operation goes through an os.Root on the library, so no path
-// can leave it. Changes are staged in <library>/.synk/staging, on the same
-// volume as their destination, and journaled so a crash is either finished
-// or rolled back. Nothing is replaced or deleted unless it still matches
+// can leave it. Changes are staged in <library>/.synk/staging/<owner>, on
+// the same volume as their destination, where owner names the data folder
+// applying them, and journaled so a crash is either finished or rolled back. Nothing is replaced or deleted unless it still matches
 // the index and a vault snapshot of it succeeded.
 package apply
 
@@ -69,17 +69,28 @@ type Env struct {
 	// volume is the file system the library's root is on, if known.
 	volume      uint64
 	volumeKnown bool
+	// stageRoot is the owner's folder in the library's staging.
+	stageRoot string
 	// MassDelete names the paths whose deletes the user confirmed as part
 	// of a mass delete. Their vault copies are held until the user
 	// releases them (decision 0021).
 	MassDelete map[string]bool
 }
 
-// Open prepares to apply changes to the library at libRoot. The library
-// must already contain its .synk directory; Open never creates it, because
-// an empty mount point that gained a marker would look like a library whose
-// files were all deleted.
-func Open(libRoot, folderID string, store *blob.Store, v *vault.Vault, j *journal.Log) (*Env, error) {
+// Open prepares to apply changes to the library at libRoot for the data
+// folder named owner, whose journal is j. The library must already contain
+// its .synk directory; Open never creates it, because an empty mount point
+// that gained a marker would look like a library whose files were all
+// deleted.
+//
+// Owner keeps each data folder's staging apart, so recovery never removes
+// staging another data folder's journal still counts on (the audit's E14):
+// it's ValidOwner, and stays the same for a data folder from one run to the
+// next.
+func Open(libRoot, folderID, owner string, store *blob.Store, v *vault.Vault, j *journal.Log) (*Env, error) {
+	if !ValidOwner(owner) {
+		return nil, fmt.Errorf("apply: invalid owner %q", owner)
+	}
 	r, err := os.OpenRoot(libRoot)
 	if err != nil {
 		return nil, err
@@ -88,13 +99,15 @@ func Open(libRoot, folderID string, store *blob.Store, v *vault.Vault, j *journa
 		_ = r.Close()
 		return nil, fmt.Errorf("%w: %s", ErrNoMarker, libRoot)
 	}
-	if err := r.MkdirAll(stagingDir, 0o700); err != nil {
+	stageRoot := path.Join(stagingDir, owner)
+	if err := r.MkdirAll(stageRoot, 0o700); err != nil {
 		_ = r.Close()
 		return nil, err
 	}
 	e := &Env{
 		Root: libRoot, FolderID: folderID, Store: store, Vault: v, Journal: j,
 		root: r, ig: ignore.Compile(ignore.GlobalPatterns()), execBits: fsmeta.ExecBits(libRoot),
+		stageRoot: stageRoot,
 	}
 	if st, err := r.Stat("."); err == nil {
 		e.volume, e.volumeKnown = volumeOf(st)
@@ -105,8 +118,11 @@ func Open(libRoot, folderID string, store *blob.Store, v *vault.Vault, j *journa
 func (e *Env) Close() error { return e.root.Close() }
 
 // Recover finishes or rolls back this library's transactions that a crash
-// interrupted, then removes staging nothing owns. Run it before the library
-// is scanned: a half-swapped package would otherwise scan as deleted.
+// interrupted, then removes the owner's staging that no open transaction
+// needs. Staging of other owners, and staging versions before owners left
+// in .synk/staging itself, stay: their journals aren't this one, so nothing
+// here can tell whether they're still needed. Run it before the library is
+// scanned: a half-swapped package would otherwise scan as deleted.
 func (e *Env) Recover() error {
 	for _, r := range e.Journal.Incomplete(e.FolderID) {
 		if err := e.recoverOne(r); err != nil {
@@ -118,13 +134,13 @@ func (e *Env) Recover() error {
 		// still open; what it staged stays until the user looks.
 		return nil
 	}
-	ents, err := fs.ReadDir(e.root.FS(), stagingDir)
+	ents, err := fs.ReadDir(e.root.FS(), e.stageRoot)
 	if err != nil {
 		return err
 	}
 	for _, d := range ents {
 		if e.Journal.Finished(d.Name()) {
-			if err := e.root.RemoveAll(path.Join(stagingDir, d.Name())); err != nil {
+			if err := e.root.RemoveAll(path.Join(e.stageRoot, d.Name())); err != nil {
 				return err
 			}
 		}
@@ -132,9 +148,35 @@ func (e *Env) Recover() error {
 	return nil
 }
 
+// ValidOwner reports whether owner can name a data folder's staging: 16 to
+// 64 lowercase hex digits.
+func ValidOwner(owner string) bool {
+	if len(owner) < 16 || len(owner) > 64 {
+		return false
+	}
+	_, err := hex.DecodeString(owner)
+	return err == nil && strings.ToLower(owner) == owner
+}
+
+// stagedAt reports whether a journal record's staging is where this
+// library stages transaction tx: in an owner's folder, or, for records
+// from before owners, in .synk/staging itself.
+func stagedAt(staging, tx string) bool {
+	dir, name := path.Split(staging)
+	if name != tx {
+		return false
+	}
+	dir = strings.TrimSuffix(dir, "/")
+	if dir == stagingDir {
+		return true
+	}
+	parent, owner := path.Split(dir)
+	return strings.TrimSuffix(parent, "/") == stagingDir && ValidOwner(owner)
+}
+
 func (e *Env) recoverOne(r journal.Record) error {
-	stage := path.Join(stagingDir, r.ID)
-	if !validTx(r.ID) || r.Staging != stage || safepath.Check(r.Path) != nil {
+	stage := r.Staging
+	if !validTx(r.ID) || !stagedAt(stage, r.ID) || safepath.Check(r.Path) != nil {
 		// Older versions staged outside the library. Leave what they left;
 		// the vault has a snapshot of anything they had started to replace.
 		return e.log(r.ID, journal.StatusAborted, r.Op, r.Path, "", "not recovered: unrecognized staging")
@@ -364,7 +406,7 @@ func (e *Env) applyConflictCopy(rel string, want target, op reconcile.Op, idx *r
 		return nil
 	}
 	tx := newTx()
-	stage := path.Join(stagingDir, tx)
+	stage := path.Join(e.stageRoot, tx)
 	if err := e.log(tx, journal.StatusStarted, "set", dst, want.hash,
 		"kept beside "+rel+", whose name is taken by another file on this device"); err != nil {
 		return err
@@ -417,7 +459,7 @@ func (e *Env) applySet(rel string, want target, op reconcile.Op, idx *reconcile.
 	}
 
 	tx := newTx()
-	stage := path.Join(stagingDir, tx)
+	stage := path.Join(e.stageRoot, tx)
 	if err := e.log(tx, journal.StatusStarted, "set", rel, want.hash, ""); err != nil {
 		return err
 	}
@@ -479,7 +521,7 @@ func (e *Env) applyDelete(op reconcile.Op, idx *reconcile.Index) error {
 		return ErrChangedSinceScan
 	}
 	tx := newTx()
-	stage := path.Join(stagingDir, tx)
+	stage := path.Join(e.stageRoot, tx)
 	if err := e.log(tx, journal.StatusStarted, "delete", rel, cur.Hash, ""); err != nil {
 		return err
 	}
@@ -764,7 +806,7 @@ func (e *Env) tombstone(idx *reconcile.Index, op reconcile.Op, cur reconcile.Ent
 func (e *Env) log(tx string, st journal.Status, op, rel, hash, note string) error {
 	r := journal.Record{ID: tx, Status: st, FolderID: e.FolderID, Op: op, Path: rel, Hash: hash, Note: note}
 	if st == journal.StatusStarted || st == journal.StatusPrepared {
-		r.Staging = path.Join(stagingDir, tx)
+		r.Staging = path.Join(e.stageRoot, tx)
 	}
 	if _, err := e.Journal.Append(r); err != nil {
 		return fmt.Errorf("%w: %v", errJournal, err)

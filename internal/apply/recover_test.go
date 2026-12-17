@@ -16,13 +16,17 @@ const txA = "tx-00000000000000a1"
 func (f *fixture) interrupted(tx, op, rel string, steps ...journal.Status) string {
 	f.t.Helper()
 	for _, st := range steps {
-		_, err := f.j.Append(journal.Record{ID: tx, Status: st, FolderID: "lib", Op: op, Path: rel, Staging: stagingDir + "/" + tx})
+		_, err := f.j.Append(journal.Record{ID: tx, Status: st, FolderID: "lib", Op: op, Path: rel, Staging: f.staged(tx)})
 		must(f.t, err)
 	}
-	stage := f.abs(stagingDir + "/" + tx)
+	stage := f.abs(f.staged(tx))
 	must(f.t, os.MkdirAll(stage, 0o700))
 	return stage
 }
+
+// staged returns where the fixture's data folder stages tx, relative to the
+// library.
+func (f *fixture) staged(tx string) string { return f.env.stageRoot + "/" + tx }
 
 // wantFinished checks that tx is closed, including in the journal on disk.
 func (f *fixture) wantFinished(tx string) {
@@ -42,7 +46,7 @@ func TestRecoverRollsBackAHalfSwappedPackage(t *testing.T) {
 	old := map[string]string{"Index.xml": "old", "Data/a.png": "a"}
 	f.pkg("Doc.pages", old)
 	stage := f.interrupted(txA, "set", "Doc.pages", journal.StatusStarted, journal.StatusPrepared)
-	f.write(stagingDir+"/"+txA+"/new/Index.xml", "new")
+	f.write(f.staged(txA)+"/new/Index.xml", "new")
 	// The crash came after the old package was set aside, before the new one moved in.
 	must(t, os.Rename(f.abs("Doc.pages"), filepath.Join(stage, "old")))
 
@@ -74,7 +78,7 @@ func TestRecoverDiscardsAStartedTransaction(t *testing.T) {
 	f := newFixture(t)
 	f.file("a.md", "current")
 	f.interrupted(txA, "set", "a.md", journal.StatusStarted)
-	f.write(stagingDir+"/"+txA+"/new", "half writ")
+	f.write(f.staged(txA)+"/new", "half writ")
 
 	must(t, f.env.Recover())
 	if got := f.read("a.md"); got != "current" {
@@ -102,7 +106,7 @@ func TestRecoverKeepsWhatAppearedAfterTheCrash(t *testing.T) {
 	f := newFixture(t)
 	f.pkg("Doc.pages", map[string]string{"Index.xml": "old"})
 	stage := f.interrupted(txA, "set", "Doc.pages", journal.StatusStarted, journal.StatusPrepared)
-	f.write(stagingDir+"/"+txA+"/new/Index.xml", "incoming")
+	f.write(f.staged(txA)+"/new/Index.xml", "incoming")
 	must(t, os.Rename(f.abs("Doc.pages"), filepath.Join(stage, "old")))
 	f.write("Doc.pages/Index.xml", "saved after the crash")
 
@@ -154,7 +158,7 @@ func TestRecoverOnlyTouchesItsOwnLibrary(t *testing.T) {
 		t.Fatal("closed another library's transaction")
 	}
 
-	notes, err := Open(notesRoot, "notes", f.store, f.vault, f.j)
+	notes, err := Open(notesRoot, "notes", ownerA, f.store, f.vault, f.j)
 	must(t, err)
 	defer notes.Close()
 	must(t, notes.Recover())
@@ -168,23 +172,80 @@ func TestRecoverOnlyTouchesItsOwnLibrary(t *testing.T) {
 
 func TestRecoverSweepsAbandonedStaging(t *testing.T) {
 	f := newFixture(t)
-	f.write(stagingDir+"/tx-00000000000000d4/new", "left by a finished transaction")
-	f.write(stagingDir+"/stray/file", "unknown")
+	f.write(f.staged("tx-00000000000000d4")+"/new", "left by a finished transaction")
+	f.write(f.staged("stray")+"/file", "unknown")
 	must(t, f.env.Recover())
 	f.wantNoStaging()
+}
+
+// Two data folders pointed at one library folder each recover only their
+// own staging: the other's journal may still need what it staged (the
+// audit's E14).
+func TestRecoverLeavesAnotherDataFoldersStaging(t *testing.T) {
+	f := newFixture(t)
+	f.file("notes/a.md", "keep me")
+	stage := f.interrupted(txA, "delete", "notes/a.md", journal.StatusStarted, journal.StatusPrepared)
+	must(t, os.Rename(f.abs("notes/a.md"), filepath.Join(stage, "old")))
+
+	other, err := journal.Open(t.TempDir())
+	must(t, err)
+	b, err := Open(f.root, "lib", ownerB, f.store, f.vault, other)
+	must(t, err)
+	defer b.Close()
+	must(t, b.Recover())
+	if _, err := os.Stat(filepath.Join(stage, "old")); err != nil {
+		t.Fatalf("another data folder's recovery removed this one's staging: %v", err)
+	}
+
+	must(t, f.env.Recover())
+	if got := f.read("notes/a.md"); got != "keep me" {
+		t.Fatalf("got %q", got)
+	}
+	f.wantFinished(txA)
+	f.wantNoStaging()
+}
+
+// Staging from before owners, in .synk/staging itself, may belong to any
+// data folder, so only a transaction this journal has open recovers it.
+func TestRecoverLeavesStagingFromBeforeOwners(t *testing.T) {
+	f := newFixture(t)
+	f.write(stagingDir+"/tx-00000000000000d6/old", "set aside by another data folder")
+	f.write(stagingDir+"/stray/file", "unknown")
+	f.file("Doc.md", "current")
+	const txC = "tx-00000000000000c3"
+	for _, st := range []journal.Status{journal.StatusStarted, journal.StatusPrepared} {
+		_, err := f.j.Append(journal.Record{ID: txC, Status: st, FolderID: "lib", Op: "delete", Path: "Doc.md", Staging: stagingDir + "/" + txC})
+		must(t, err)
+	}
+	must(t, os.MkdirAll(f.abs(stagingDir+"/"+txC), 0o700))
+	must(t, os.Rename(f.abs("Doc.md"), f.abs(stagingDir+"/"+txC+"/old")))
+
+	must(t, f.env.Recover())
+	for _, rel := range []string{stagingDir + "/tx-00000000000000d6/old", stagingDir + "/stray/file"} {
+		if !f.exists(rel) {
+			t.Fatalf("removed %s, which this data folder can't account for", rel)
+		}
+	}
+	if got := f.read("Doc.md"); got != "current" {
+		t.Fatalf("didn't roll back its own transaction from before owners: %q", got)
+	}
+	if f.exists(stagingDir + "/" + txC) {
+		t.Fatal("left its own finished staging")
+	}
+	f.wantFinished(txC)
 }
 
 // A damaged journal may have lost the line that kept a transaction open, so
 // staging that looks abandoned is kept rather than swept (finding E11).
 func TestRecoverKeepsStagingWhenTheJournalIsDamaged(t *testing.T) {
 	f := newFixture(t)
-	f.write(stagingDir+"/tx-00000000000000d5/old", "set aside by a transaction whose record was lost")
+	f.write(f.staged("tx-00000000000000d5")+"/old", "set aside by a transaction whose record was lost")
 	must(t, os.WriteFile(f.j.Path(), []byte("{not json\n{\"id\":\"x\",\"status\":\"committed\",\"folderId\":\"lib\"}\n"), 0o600))
 	j, err := journal.Open(filepath.Dir(f.j.Path()))
 	must(t, err)
 	f.env.Journal = j
 	must(t, f.env.Recover())
-	if _, err := os.Stat(f.abs(stagingDir + "/tx-00000000000000d5/old")); err != nil {
+	if _, err := os.Stat(f.abs(f.staged("tx-00000000000000d5") + "/old")); err != nil {
 		t.Fatalf("recovery swept staging a damaged journal can't account for: %v", err)
 	}
 }

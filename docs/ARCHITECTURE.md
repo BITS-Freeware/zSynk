@@ -31,7 +31,7 @@ zSynk is a local-first, paired-device sync system. There is no required cloud ac
    - Concurrent delete vs edit → **the edit wins**.
    - Too many deletes at once, from a scan here or from a peer → held until the user confirms or restores them ([decision 0021](decisions/0021-the-vault-keeps-last-copies-and-holds-incoming-mass-deletes.md)).
 4. **Fetch blobs** by SHA-256. Bytes that do not hash as claimed go to quarantine and are not written.
-5. **Apply** through a journal: start → snapshot old bytes → prepare staging → fsync → rename → commit. A crash during prepare rolls back; a crash after prepare finishes the rename. The vault's limits are the user's to set, and no limit removes a file's last copy.
+5. **Apply** through a journal: start → snapshot old bytes → prepare staging → fsync → rename → commit. A crash during prepare rolls back; a crash after prepare finishes the rename. Each data folder stages in its own folder in the library's `.synk/staging`, and locks the library folder while it works there, so two data folders pointed at one folder never undo each other's work ([decision 0027](decisions/0027-one-data-folder-works-in-a-library-folder-at-a-time.md)). The vault's limits are the user's to set, and no limit removes a file's last copy.
 
 ## Packages
 
