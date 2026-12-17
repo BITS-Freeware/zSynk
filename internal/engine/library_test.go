@@ -259,17 +259,25 @@ func TestUnmountedLibraryIsNotScanned(t *testing.T) {
 	}
 }
 
-func TestLibrariesWithoutAMarkerGetOneIfTheyLookRight(t *testing.T) {
+// A library whose marker is gone is not scanned, even with some of its
+// files in place: a different folder holding a few of the same files would
+// send every other file as a delete (finding E1). Only a library with no
+// files here gets its marker back, since no scan of it can delete anything.
+func TestLibrariesWithoutAMarkerGetOneOnlyIfEmpty(t *testing.T) {
 	a, _, dirA, _ := pairedLibrary(t)
 	writeFile(t, dirA, "a.md", "a")
 	_, err := a.ScanLibrary("notes")
 	must(t, err)
-
-	// Libraries enabled by older releases have no .synk folder.
 	must(t, os.RemoveAll(filepath.Join(dirA, ".synk")))
-	_, err = a.ScanLibrary("notes")
+	if _, err := a.ScanLibrary("notes"); !errors.Is(err, ErrLibraryMissing) {
+		t.Fatalf("scanned a library with files and no marker: %v", err)
+	}
+
+	empty := library(t, a, "empty")
+	must(t, os.RemoveAll(filepath.Join(empty, ".synk")))
+	_, err = a.ScanLibrary("empty")
 	must(t, err)
-	if st, err := os.Stat(filepath.Join(dirA, ".synk")); err != nil || !st.IsDir() {
+	if st, err := os.Stat(filepath.Join(empty, ".synk")); err != nil || !st.IsDir() {
 		t.Fatalf("marker: %v", err)
 	}
 }

@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -49,11 +48,10 @@ const (
 	brakeMax = 50
 )
 
-// markerChecks bounds how many known paths ensureMarker looks for.
-const markerChecks = 1000
-
 // EnableLibrary adds a library, or updates the one with the same ID and
 // folder. Its folder is created if needed and marked with a .synk folder.
+// An index kept from before resumes only for the folder it describes;
+// otherwise the library starts a new history (decision 0019).
 // An empty label becomes the preset's name. A nil ShareWith keeps the
 // devices an existing library syncs with, and an empty one shares it with
 // every paired device.
@@ -90,18 +88,17 @@ func (n *Node) EnableLibrary(l config.Library) error {
 	if l.Label == "" {
 		l.Label = preset.Name
 	}
-	idx := n.indexes[l.ID]
-	if idx == nil {
-		idx = reconcile.NewIndex(l.ID, n.Device.DeviceID)
-	}
 	if err := os.MkdirAll(l.Path, 0o700); err != nil {
 		return err
 	}
-	if err := ensureMarker(l.Path, idx); err != nil {
-		return err
+	if old == nil {
+		// An update leaves the binding alone: a folder that's missing or
+		// replaced now must stop the library, never become it.
+		if err := n.bindOnEnableLocked(l.ID, l.Path); err != nil {
+			return err
+		}
 	}
 	n.Config.UpsertLibrary(l)
-	n.indexes[l.ID] = idx
 	return n.saveConfigLocked()
 }
 
@@ -238,45 +235,6 @@ func (n *Node) checkLibraryPath(l config.Library) error {
 	return nil
 }
 
-// ensureMarker makes sure a library root has its .synk folder. A root
-// without one is only marked if it's plausibly the folder idx describes: a
-// library with no files yet, or one where a known file is still there.
-// Otherwise it's probably an unmounted drive or a moved folder, and a scan
-// would report every file as deleted.
-func ensureMarker(root string, idx *reconcile.Index) error {
-	marker := filepath.Join(root, safepath.SynkDir)
-	st, err := os.Lstat(marker)
-	switch {
-	case err == nil && st.IsDir():
-		return nil
-	case err == nil:
-		return fmt.Errorf("engine: %s is not a folder", marker)
-	case !errors.Is(err, fs.ErrNotExist):
-		return err
-	}
-	if !plausibleRoot(root, idx) {
-		return fmt.Errorf("%w: %s has none of the library's files and no %s folder; is the drive mounted, or did the folder move?", ErrLibraryMissing, root, safepath.SynkDir)
-	}
-	return os.Mkdir(marker, 0o700)
-}
-
-func plausibleRoot(root string, idx *reconcile.Index) bool {
-	known, checked := false, 0
-	for p, e := range idx.Entries {
-		if e.Deleted {
-			continue
-		}
-		known = true
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p))); err == nil {
-			return true
-		}
-		if checked++; checked == markerChecks {
-			break
-		}
-	}
-	return !known
-}
-
 // ignorer is the ignore matcher for lib: the global patterns, its preset's,
 // and the patterns this device added to the library itself (last, so a
 // device's own "!" re-includes win over the preset's).
@@ -325,8 +283,9 @@ func under(set map[string]bool, p string) bool {
 }
 
 // brake picks the deletes in a scan to hold for confirmation: the ones
-// whose content is gone from the library, if there are too many of them.
-func brake(prev, next *reconcile.Index, deleted []string, confirmed map[string]bool) []string {
+// whose content is gone from the library, if there are too many of them,
+// or all of them.
+func brake(prev, next *reconcile.Index, deleted []string, confirmed map[string]bool, all bool) []string {
 	kept := map[string]bool{}
 	for _, e := range next.Entries {
 		if !e.Deleted && e.Hash != "" {
@@ -338,6 +297,9 @@ func brake(prev, next *reconcile.Index, deleted []string, confirmed map[string]b
 		if !confirmed[p] && !kept[prev.Entries[p].Hash] {
 			lossy = append(lossy, p)
 		}
+	}
+	if all {
+		return lossy
 	}
 	if len(lossy) < brakeMin || len(lossy) <= brakeMax && len(lossy)*10 <= liveEntries(prev) {
 		return nil

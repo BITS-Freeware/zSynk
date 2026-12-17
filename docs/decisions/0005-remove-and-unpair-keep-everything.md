@@ -18,6 +18,10 @@ Neither command deletes anything:
   versions in the vault, and the index and scan cache on disk. Enabling
   the same folder again (with the same ID) resumes from the kept index,
   so nothing is reported as deleted and no peer re-sends anything.
+  (Amended by [decision 0019](0019-an-index-is-bound-to-its-folder-and-data-folder.md):
+  the kept index resumes only on the folder whose marker it's bound to.
+  Enabling the ID on any other folder starts a new history and deletes
+  nothing.)
 - `unpair --device ID` forgets a paired device: every library stops
   sharing with it, its address book entry goes, and its connections are
   refused on both directions. Files synced before the unpair stay where

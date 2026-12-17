@@ -326,6 +326,12 @@ func (n *Node) handleHello(c net.Conn, p config.Peer, msg transport.Msg, viaRela
 		_ = refuse(c, err.Error())
 		return err
 	}
+	// The index this device sent is suspect if the peer's shows it went
+	// back; stop before the peer applies anything from it.
+	if err := n.checkRollback(msg.FolderID, remote); err != nil {
+		_ = refuse(c, "this device's index went back; sync again")
+		return err
+	}
 
 	// Client wants first, then we want. Avoids deadlock.
 	if err := n.serveWants(c, local); err != nil {
@@ -660,6 +666,9 @@ func (n *Node) hello(c net.Conn, p config.Peer, addr, folderID string) (err erro
 	}
 	remote, _, err := checkRemote(&theirs, folderID)
 	if err != nil {
+		return err
+	}
+	if err := n.checkRollback(folderID, remote); err != nil {
 		return err
 	}
 	var local *reconcile.Index

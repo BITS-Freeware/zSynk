@@ -288,6 +288,10 @@ func TestDiagnose(t *testing.T) {
 				"Notes: the last 3 syncs with iPhone failed: connection refused",
 			},
 		},
+		{
+			engine.LibraryState{Library: lib, Notice: "its index was damaged, so it started a new history"},
+			[]string{"Notes: its index was damaged, so it started a new history"},
+		},
 	} {
 		r := Diagnose(engine.Status{Libraries: []engine.LibraryState{c.state}})
 		if r.OK != (len(c.want) == 0) || !slices.Equal(r.Issues, c.want) {

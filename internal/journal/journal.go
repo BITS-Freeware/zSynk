@@ -53,19 +53,35 @@ type Log struct {
 	// open holds the last record of every transaction that hasn't committed
 	// or aborted.
 	open map[string]Record
+	// damaged counts the lines Open couldn't read, other than a final line
+	// a crash tore.
+	damaged int
 }
 
 // Open loads the journal and rewrites it to hold only unfinished
 // transactions. That also drops a final line torn by a crash, so later
-// appends never follow a partial line.
+// appends never follow a partial line. A line it can't read anywhere else
+// is damage: the readable records are kept, the file as it was is copied
+// aside, and Damaged says how many lines were lost.
 func Open(dataDir string) (*Log, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
 	l := &Log{path: filepath.Join(dataDir, "journal.jsonl"), open: map[string]Record{}}
-	recs, err := readAll(l.path)
+	recs, bad, err := readAll(l.path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
+	}
+	if bad > 0 {
+		raw, err := os.ReadFile(l.path)
+		if err != nil {
+			return nil, err
+		}
+		aside := l.path + ".damaged-" + time.Now().UTC().Format("20060102T150405Z")
+		if err := atomicfile.WriteFile(aside, raw, 0o600); err != nil {
+			return nil, err
+		}
+		l.damaged = bad
 	}
 	for _, r := range recs {
 		l.seq = max(l.seq, r.Seq)
@@ -167,16 +183,21 @@ func (l *Log) Finished(id string) bool {
 
 func (l *Log) Path() string { return l.path }
 
-// readAll reads every record. A final line that doesn't parse is a write
-// torn by a crash and is ignored; a bad line anywhere else is corruption.
-func readAll(path string) ([]Record, error) {
+// Damaged reports how many lines Open found damaged and couldn't read.
+// Their transactions may look finished when they aren't, so what they
+// staged mustn't be cleaned up as nobody's.
+func (l *Log) Damaged() int { return l.damaged }
+
+// readAll reads every record it can. A final line that doesn't parse is a
+// write torn by a crash and is ignored; bad counts the lines anywhere else
+// that don't, which are damage.
+func readAll(path string) (out []Record, bad int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
-	var out []Record
-	var bad error
+	torn := false
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for sc.Scan() {
@@ -184,15 +205,19 @@ func readAll(path string) ([]Record, error) {
 		if len(line) == 0 {
 			continue
 		}
-		if bad != nil {
-			return nil, bad
+		if torn {
+			bad++
+			torn = false
 		}
 		var r Record
 		if err := json.Unmarshal(line, &r); err != nil {
-			bad = fmt.Errorf("journal: corrupt line: %w", err)
+			torn = true
 			continue
 		}
 		out = append(out, r)
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, 0, fmt.Errorf("journal: %w", err)
+	}
+	return out, bad, nil
 }

@@ -57,6 +57,12 @@ func (n *Node) RemoveLibrary(id string) error {
 	}
 	n.Config.RemoveLibrary(id)
 	delete(n.indexes, id)
+	delete(n.binds, id)
+	delete(n.notices, id)
+	if n.holdAll[id] {
+		delete(n.holdAll, id)
+		_ = n.saveHolds()
+	}
 	delete(n.caches, id)
 	delete(n.saved, id)
 	delete(n.gens, id)

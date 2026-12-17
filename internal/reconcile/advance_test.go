@@ -203,3 +203,32 @@ func TestAdvanceHoldsDeletes(t *testing.T) {
 func vectorMap(id string, n uint64) map[string]uint64 {
 	return map[string]uint64{id: n}
 }
+
+// A device counts its new versions under its replica key, which may differ
+// from its device ID (decision 0019); a version still records the device
+// that made it.
+func TestAdvanceCountsUnderTheReplicaKey(t *testing.T) {
+	prev := idx("A",
+		Entry{Path: "a.md", Kind: KindFile, Hash: "h1", Vector: vector.Vector{"A": 3, "B": 1}, Meta: Meta{By: "B"}},
+		Entry{Path: "gone.md", Kind: KindFile, Hash: "h2", Vector: vector.Vector{"A": 1}, Meta: Meta{By: "A"}},
+	)
+	scan := []ScanItem{
+		{Path: "a.md", Kind: KindFile, Hash: "h3", MTime: 200},
+		{Path: "new.md", Kind: KindFile, Hash: "h4", MTime: 200},
+	}
+	next, deleted := Advance(prev, "A", scan, AdvanceOptions{Replica: "A.r2"})
+	want := map[string]vector.Vector{
+		"a.md":    {"A": 3, "B": 1, "A.r2": 1},
+		"gone.md": {"A": 1, "A.r2": 1},
+		"new.md":  {"A.r2": 1},
+	}
+	for p, v := range want {
+		e := next.Entries[p]
+		if !vector.Equal(e.Vector, v) || e.By != "A" {
+			t.Errorf("%s: vector %v by %q; want %v by A", p, e.Vector, e.By, v)
+		}
+	}
+	if len(deleted) != 1 || deleted[0] != "gone.md" {
+		t.Errorf("deleted %v", deleted)
+	}
+}

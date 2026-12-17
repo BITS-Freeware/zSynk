@@ -432,6 +432,9 @@ func Diagnose(st engine.Status) Report {
 		case err != nil:
 			say("folder missing")
 		}
+		if l.Notice != "" {
+			say("%s", l.Notice)
+		}
 		if len(l.HeldDeletes) > 0 {
 			say("%d deletes are held until you confirm or restore them", len(l.HeldDeletes))
 		}
