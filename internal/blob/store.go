@@ -39,6 +39,9 @@ type Sealer interface {
 	OpenSealed(dest, out string) error
 	// IsSealed says whether dest holds a sealed envelope.
 	IsSealed(dest string) bool
+	// Opens says whether dest is an envelope this Sealer opens. Plain
+	// content can look like an envelope, so sealing at rest asks this.
+	Opens(dest string) bool
 }
 
 // New opens the store at root. Content still on its way into the store
@@ -483,7 +486,7 @@ func (s *Store) SealAtRest() (int, error) {
 	}
 	sealed := 0
 	err := s.walkObjects(func(p string) error {
-		if s.seal.IsSealed(p) {
+		if s.seal.Opens(p) {
 			return nil
 		}
 		tmp, err := os.CreateTemp(s.tmpDir(), "seal-*")

@@ -55,6 +55,10 @@ func (fakeSealer) IsSealed(p string) bool {
 	return err == nil && bytes.HasPrefix(raw, []byte(fakeMagic))
 }
 
+func (f fakeSealer) Opens(p string) bool {
+	return f.IsSealed(p)
+}
+
 func writeAtomic(dest string, data []byte) error {
 	tmp := dest + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
