@@ -16,6 +16,7 @@ final class SynkModel: ObservableObject {
     @Published private(set) var pairMessage: String?
     @Published private(set) var libraryMessage: String?
     @Published private(set) var fileProviderError: String?
+    @Published private(set) var settingsMessage: String?
 
     private var engine: MobileSynk?
     /// Background tasks and the flush-on-backgrounding pass hand their
@@ -262,4 +263,137 @@ final class SynkModel: ObservableObject {
             pairMessage = "Pairing failed: \(error)"
         }
     }
+
+    // MARK: Safety controls (the audit's A3)
+
+    /// Carries out the held deletes the user was shown. The engine refuses
+    /// if what it holds changed since, so nothing unseen is deleted.
+    func confirmDeletes(_ library: LibraryState, shown: [String]) async {
+        guard let engine else { return }
+        do {
+            let seen = try bridgeList(shown)
+            let done: HeldPaths = try decodeBridge(engine.confirmDeletes(library.id, seen: seen))
+            libraryMessage = "Deleted \(done.paths.count) files."
+            await refresh()
+        } catch {
+            libraryMessage = "Deleting failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Keeps the files whose deletes are held: they stay here, and go back
+    /// to the devices that deleted them at the next sync.
+    func restoreDeletes(_ library: LibraryState) async {
+        guard let engine else { return }
+        do {
+            let kept: RestoredDeletes = try decodeBridge(engine.restoreDeletes(library.id))
+            libraryMessage = kept.warning ?? "Kept \(kept.paths.count) files."
+            await refresh()
+        } catch {
+            libraryMessage = "Keeping the files failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Every version the vault keeps of a library's files, newest first.
+    func versions(of library: LibraryState) async -> [SynkVersion] {
+        guard let engine else { return [] }
+        do {
+            let list: VersionList = try decodeBridge(engine.versions(library.id, path: ""))
+            return list.versions
+        } catch {
+            libraryMessage = "Loading the history failed: \(error.localizedDescription)"
+            return []
+        }
+    }
+
+    /// Puts a version back. What it replaces is kept as a version in turn.
+    func restoreVersion(_ version: SynkVersion, in library: LibraryState) async {
+        guard let engine else { return }
+        do {
+            let answer: RestoredVersion = try decodeBridge(
+                engine.restoreVersion(library.id, path: version.path, version: version.id))
+            libraryMessage = "Put back \(answer.restored.path)."
+            await refresh()
+        } catch {
+            libraryMessage = "Putting it back failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Lets the history limits apply again to the copies mass deletes left.
+    func releaseCopies(_ library: LibraryState) async {
+        guard let engine else { return }
+        do {
+            let answer: ReleasedCopies = try decodeBridge(engine.releaseVault(library.id))
+            libraryMessage = "Released \(answer.released) copies."
+            await refresh()
+        } catch {
+            libraryMessage = "Releasing failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Forgets a paired device. Nothing on disk changes.
+    func unpair(_ peer: SynkPeer) async {
+        guard let engine else { return }
+        do {
+            try engine.unpair(peer.deviceId)
+            pairMessage = "Unpaired \(peer.name)."
+            await refresh()
+        } catch {
+            pairMessage = "Unpairing failed: \(error.localizedDescription)"
+        }
+    }
+
+    func setDeviceName(_ name: String) async {
+        guard let engine else { return }
+        do {
+            try engine.setDeviceName(name)
+            settingsMessage = "Saved the name."
+            await refresh()
+        } catch {
+            settingsMessage = "Saving the name failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Sets the relay this device dials when a direct connection fails;
+    /// an empty URL clears it.
+    func setRelay(_ url: String) async {
+        guard let engine else { return }
+        do {
+            try engine.setRelay(url.trimmingCharacters(in: .whitespacesAndNewlines))
+            settingsMessage = url.isEmpty ? "Cleared the relay." : "Saved the relay."
+            await refresh()
+        } catch {
+            settingsMessage = "Saving the relay failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Sets how much history the vault keeps. How much is the user's
+    /// choice; 0 is no limit (decision 0021).
+    func setVaultLimits(_ limits: VaultLimits) async {
+        guard let engine else { return }
+        do {
+            let _: VaultState = try decodeBridge(engine.setVaultLimits(
+                limits.keepVersions, maxAgeDays: limits.maxAgeDays, maxBytes: limits.maxBytes))
+            settingsMessage = "Saved the history limits."
+            await refresh()
+        } catch {
+            settingsMessage = "Saving the limits failed: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// What the bridge's held-delete calls answer with.
+struct HeldPaths: Codable {
+    let paths: [String]
+}
+
+struct VersionList: Codable {
+    let versions: [SynkVersion]
+}
+
+struct RestoredVersion: Codable {
+    let restored: SynkVersion
+}
+
+struct ReleasedCopies: Codable {
+    let released: Int
 }

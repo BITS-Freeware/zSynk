@@ -21,6 +21,8 @@ A folder in iCloud Drive, or in another cloud storage folder, is refused: zSynk 
 
 In 0.1.0 the phone is read-only. The iOS app keeps each library in its own folder, and Files shows them under zSynk, where apps can open the files to read them. Edits made on the phone don't sync back: the File Provider refuses writes, and no other app can reach the folders themselves ([decision 0011](decisions/0011-file-provider-is-a-read-only-view.md)). Editing on the phone comes later.
 
+The app does reach the engine's safety controls ([decision 0023](decisions/0023-the-phone-reaches-the-safety-controls.md)). A library's page shows the deletes it holds, with a choice to keep the files or delete them, and its history, where any version can be put back; the copies mass deletes left can be released there. Paired devices can be unpaired with a swipe, and Settings has the device's name, the relay, and how much history to keep. Encryption at rest is a Mac setting: on the phone, iOS's data protection encrypts the app's files with a key tied to the passcode, and by default they can be read once the phone has been unlocked after a restart.
+
 ## Adding a preset
 
 Add an entry to `internal/apps/catalog.go`. Keep ignore lists conservative (caches, workspaces that fight, trash). When in doubt, sync the file — extras are safer than missing notes.

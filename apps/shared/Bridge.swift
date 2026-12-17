@@ -25,3 +25,11 @@ func decodeBridge<T: Decodable>(_ envelope: String) throws -> T {
     }
     throw BridgeError(wrapper.error ?? "the engine returned no answer")
 }
+
+/// A list as the JSON text the bridge's list arguments take.
+func bridgeList(_ items: [String]) throws -> String {
+    guard let text = String(bytes: try JSONEncoder().encode(items), encoding: .utf8) else {
+        throw BridgeError("the list isn't text")
+    }
+    return text
+}
