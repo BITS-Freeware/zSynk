@@ -120,8 +120,7 @@ final class SynkModel: ObservableObject {
     /// updates its display name, and the "disk location already exists"
     /// error is the expected outcome of that.
     func registerFileProviderDomain() {
-        let domain = NSFileProviderDomain(identifier: FileProviderModel.domain, displayName: "Synk")
-        NSFileProviderManager.add(domain) { [weak self] error in
+        NSFileProviderManager.add(FileProviderModel.fileProviderDomain()) { [weak self] error in
             Task { @MainActor in
                 guard let error else { return }
                 let nsError = error as NSError
@@ -140,9 +139,10 @@ final class SynkModel: ObservableObject {
     /// it runs, through a file watcher on the libraries folder; the
     /// extension computes the actual changes by diffing a persisted
     /// snapshot. iOS does not guarantee background execution, so the
-    /// view is freshest while the app is open or has just been.
+    /// view is freshest while the app is open or has just been. The
+    /// signal goes to the app's own domain (FileProviderModel).
     func signalFileProviderChanges() {
-        NSFileProviderManager.default.signalEnumerator(for: .workingSet) { [weak self] (error: Error?) in
+        FileProviderModel.signalWorkingSet { [weak self] (error: Error?) in
             Task { @MainActor in
                 if let error {
                     self?.fileProviderError = error.localizedDescription
