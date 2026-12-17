@@ -2,10 +2,13 @@ package mobile
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/BITS-Freeware/zSynk/internal/engine"
@@ -200,6 +203,89 @@ func TestSyncNowPullsThroughTheBridge(t *testing.T) {
 	if got, err := readFile(filepath.Join(bPath, "pulled.md")); err != nil || got != "pulled\n" {
 		t.Errorf("iPhone has %q, err %v; want %q", got, err, "pulled\n")
 	}
+}
+
+// TestCallsFromManyThreadsAtOnce makes the calls the iPhone app makes off
+// its main thread, all at once: a sync, the status and library lists the
+// screen refreshes, and settings. Run under -race, it proves the bridge
+// needs no caller to serialize it, and the sync still lands afterwards.
+func TestCallsFromManyThreadsAtOnce(t *testing.T) {
+	a := openTest(t, "Mac")
+	b := openTest(t, "iPhone")
+
+	var offer struct {
+		QR string `json:"qr"`
+	}
+	if err := json.Unmarshal([]byte(bridge(t, a.StartPairing())), &offer); err != nil {
+		t.Fatalf("StartPairing payload is not JSON: %v", err)
+	}
+	if err := b.PairWithMac(offer.QR); err != nil {
+		t.Fatalf("PairWithMac: %v", err)
+	}
+	aPath := filepath.Join(t.TempDir(), "vault")
+	bPath := filepath.Join(t.TempDir(), "vault")
+	if out := a.AddLibrary("obsidian", "", aPath); strings.HasPrefix(bridge(t, out), "error: ") {
+		t.Fatalf("AddLibrary on Mac: %v", out)
+	}
+	if out := b.AddLibrary("obsidian", "", bPath); strings.HasPrefix(bridge(t, out), "error: ") {
+		t.Fatalf("AddLibrary on iPhone: %v", out)
+	}
+	pick(t, "obsidian", a, b)
+	for i := range 5 {
+		name := filepath.Join(aPath, "note"+strconv.Itoa(i)+".md")
+		if err := writeFile(name, "note\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	calls := []func() string{
+		func() string { return errText(b.SyncNow()) },
+		func() string { return errText(b.SyncNow()) },
+		b.Status,
+		b.Libraries,
+		b.Catalog,
+		b.VaultState,
+		func() string { return b.Versions("obsidian", "") },
+		func() string { return b.HeldDeletes("obsidian") },
+		func() string { return errText(b.SetDeviceName("iPhone")) },
+	}
+	var wg sync.WaitGroup
+	failed := make(chan string, len(calls)*3)
+	for round := range 3 {
+		for i, call := range calls {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if out := call(); strings.Contains(out, `"ok":false`) || strings.HasPrefix(out, "error: ") {
+					failed <- fmt.Sprintf("round %d, call %d: %s", round, i, out)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	close(failed)
+	for f := range failed {
+		t.Error(f)
+	}
+
+	if err := b.SyncNow(); err != nil {
+		t.Fatalf("SyncNow after the burst: %v", err)
+	}
+	for i := range 5 {
+		name := filepath.Join(bPath, "note"+strconv.Itoa(i)+".md")
+		if got, err := readFile(name); err != nil || got != "note\n" {
+			t.Errorf("iPhone has %q, err %v, at note%d.md; want %q", got, err, i, "note\n")
+		}
+	}
+}
+
+// errText is a bridge error as the error-returning calls' callers see it,
+// or nothing when the call worked.
+func errText(err error) string {
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return ""
 }
 
 // TestCatalogListsPresetsForTheAppAddSheet drives the Catalog method the
