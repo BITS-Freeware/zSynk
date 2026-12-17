@@ -143,3 +143,23 @@ func TestVaultEncryptionRoundTrip(t *testing.T) {
 		t.Fatal("the old blob must be plaintext again after DisableVaultEncryption")
 	}
 }
+
+// A file that reaches an encrypted device over the network is sealed
+// there like one it stored itself.
+func TestFilesReceivedOverTheNetworkAreSealed(t *testing.T) {
+	a := openNode(t, "alice")
+	b := openNode(t, "bob")
+	must(t, Pair(a, b))
+	dirA := library(t, a, "notes")
+	dirB := library(t, b, "notes")
+	if err := b.EnableVaultEncryption("correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	secret := "numbers that arrive over the wire"
+	writeFile(t, dirA, "x.md", secret)
+	must(t, b.SyncWith(listen(t, a), "notes"))
+	wantFile(t, dirB, "x.md", secret)
+	if needleIn(t, b.DataDir, secret) {
+		t.Fatalf("plaintext of a file received over the network is readable in %s", b.DataDir)
+	}
+}

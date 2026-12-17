@@ -102,7 +102,7 @@ What stops it, in `internal/vault` and `internal/blob` ([decision 0016](decision
 - **Encryption at rest.** When the user has run `synk encrypt`, every vault and blob file is an AES-256-GCM envelope under a key derived from a passphrase with Argon2id. The passphrase is never stored; a check file verifies it before reads. A stolen disk yields ciphertext and a salt, and recovering the data needs the passphrase.
 - **No plaintext side channels.** In an encrypted vault, quarantined content is stored under a fixed label, so file names do not appear on disk.
 
-What remains: the protection is opt-in. Until `synk encrypt` runs, the store is plain text and a stolen disk is a full read. And the passphrase is the single point of failure: losing it loses the local version history and content (the other devices still hold their copies), and a passphrase that is also the user's password is only as strong as that password.
+What remains: the protection is opt-in. Until `synk encrypt` runs, the store is plain text and a stolen disk is a full read. Even with it, a file on its way in is plain text on disk until it's stored: content arriving from a peer is staged under `blobs/partial` and sealed when the transfer finishes, and a sealed store drops what an interrupted transfer staged when it opens, so a sealed store can't resume a transfer across a restart. A disk taken mid-transfer, or after a crash before the next start, can hold that plaintext. And the passphrase is the single point of failure: losing it loses the local version history and content (the other devices still hold their copies), and a passphrase that is also the user's password is only as strong as that password.
 
 ## Out of scope (for now)
 

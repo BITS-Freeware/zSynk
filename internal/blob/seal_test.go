@@ -286,3 +286,76 @@ func TestSealAtRestRoundTrip(t *testing.T) {
 		t.Fatalf("Get after UnsealAtRest: %q (%v)", got, err)
 	}
 }
+
+// Content that arrives over the network is staged under partial/ and
+// stored by Finish. With a sealer, what Finish stores must be sealed.
+func TestSealedStoreSealsFinishedPartials(t *testing.T) {
+	s := mustNewSealed(t)
+	secret := "a transfer's plaintext, which must not stay on disk"
+	hash := atomicfile.HashBytes([]byte(secret))
+	p, err := s.Resume(hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(p, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	needleScanBlob(t, s.Root, secret)
+	got, err := s.Get(hash)
+	if err != nil || string(got) != secret {
+		t.Fatalf("Get = %q, %v", got, err)
+	}
+}
+
+// What an interrupted transfer staged is plaintext, so a sealed store
+// drops it when it opens, as it drops tmp/.
+func TestSealedStoreDropsStagedPlaintextWhenItOpens(t *testing.T) {
+	root := t.TempDir()
+	s, err := New(root, fakeSealer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "half of a transfer that stopped part way"
+	p, err := s.Resume(atomicfile.HashBytes([]byte(secret + " and the rest")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(p, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(root, fakeSealer{}); err != nil {
+		t.Fatal(err)
+	}
+	needleScanBlob(t, root, secret)
+}
+
+// Turning sealing on drops the plaintext interrupted transfers staged.
+func TestSealAtRestDropsStagedPlaintext(t *testing.T) {
+	root := t.TempDir()
+	s, err := New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "staged before encryption was turned on"
+	p, err := s.Resume(atomicfile.HashBytes([]byte(secret + " and the rest")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(p, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.SetSealer(fakeSealer{})
+	if _, err := s.SealAtRest(); err != nil {
+		t.Fatal(err)
+	}
+	needleScanBlob(t, root, secret)
+}
