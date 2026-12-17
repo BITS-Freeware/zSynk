@@ -124,7 +124,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	rm := s.rooms[roomName]
-	if rm == nil {
+	if rm == nil || rm.isClosed() {
+		// A room that's closing leaves the table on its own; the next
+		// session through the same name gets a room of its own.
 		rm = newRoom(s, roomName)
 		s.rooms[roomName] = rm
 	}
@@ -200,6 +202,12 @@ func newRoom(srv *Server, name string) *room {
 		rm.closeLocked(1001, "no peer joined")
 	})
 	return rm
+}
+
+func (rm *room) isClosed() bool {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	return rm.closed
 }
 
 // claim reserves an empty slot, -1 when the room is full or closed.
@@ -328,10 +336,12 @@ func (rm *room) teardown(a, b *peerConn) {
 }
 
 // closeLocked tears the room down: both ends get a close frame and the
-// room leaves the server's table. Callers hold rm.mu. It is safe to call
-// more than once.
+// room leaves the server's table. Callers hold rm.mu, and it's released
+// on return. It is safe to call more than once: both directions of a
+// splice tear the room down.
 func (rm *room) closeLocked(code int, reason string) {
 	if rm.closed {
+		rm.mu.Unlock()
 		return
 	}
 	rm.closed = true
@@ -382,7 +392,7 @@ func wsHandshake(w *bufio.ReadWriter, r *http.Request) error {
 func wsAccept(key string) string {
 	h := sha1.New()
 	h.Write([]byte(key))
-	h.Write([]byte("258EAFA5-E914-47DA-95CA-5AB5DC106C7B"))
+	h.Write([]byte("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	return base64.StdEncoding.EncodeToString(h.Sum(nil))
 }
 

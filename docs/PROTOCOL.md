@@ -96,11 +96,17 @@ The relay speaks a small WebSocket dialect. A peer dials
 carry the bytes in each direction, at most 1 MiB plus 64 KiB of
 headroom per frame. A text frame, a frame over the size cap, or a
 protocol violation ends the room with close code 1003, 1009, or 1002.
-A room holds its first peer for the relay's wait period until the
-second arrives, then closes with 1001 if it doesn't, and a peer that
-arrives after the room ended is refused with 1001. When one peer
-leaves, the relay ends the room and closes the other side with the
-leaving peer's close code, or 1000.
+A room holds its first peer for the relay's wait period (30 seconds)
+until the second arrives, then closes with 1001 if it doesn't, and a
+peer that arrives after the room ended is refused with 1001. What the
+first peer sends while it waits reaches the second, in order, before
+anything sent after it joined: `synk-relay` leaves it unread in the
+connection, and the Worker keeps up to two frames' worth (about
+2.1 MiB) in storage, closing with 1009 past that. A third peer is
+refused with 409. When one peer leaves, the relay ends the room and
+closes the other side with the leaving peer's close code, or 1000; the
+next session through the same room name gets a new room. Both relays
+pass the same contract test (`relay/contract_test.go`).
 
 The room name is 64 lowercase hex digits, derived by both peers from
 information they already hold (decisions 0012 and 0013):
