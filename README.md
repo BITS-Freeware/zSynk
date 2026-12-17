@@ -103,6 +103,29 @@ directory. See [decision 0015](docs/decisions/0015-selective-sync-is-per-device-
 ./bin/synk ignore --library obsidian --clear
 ```
 
+## History and mass deletes
+
+Before a sync replaces or deletes a file, Synk keeps a copy in the vault:
+`synk versions` lists them and `synk restore` puts one back. How much
+history to keep is yours to choose. By default the vault keeps 20 versions
+of each file, for 30 days, in 10 GiB; in each limit, 0 is no limit. No
+limit ever removes a file's last copy, so the vault can go over its size
+limit with deleted files' copies, and `synk doctor` says when it does.
+
+A device that finds more than 50 deletes at once, or a tenth of a library,
+holds them until you confirm or restore them, and so does each device a
+mass delete reaches. The copies a confirmed mass delete leaves stay in the
+vault, beyond every limit, until you release them. See
+[decision 0021](docs/decisions/0021-the-vault-keeps-last-copies-and-holds-incoming-mass-deletes.md).
+
+```bash
+./bin/synk vault                                   # limits and usage
+./bin/synk vault set --keep 0 --max-size 200GB     # every version, up to 200 GB
+./bin/synk confirm-deletes --library obsidian      # or restore-deletes
+./bin/synk vault release --library obsidian        # let the limits apply again
+./bin/synk vault clear --older-than 365            # remove copies over a year old
+```
+
 ## Encryption at rest
 
 The transfer path is already encrypted — peers talk over mutual TLS and

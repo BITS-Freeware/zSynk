@@ -71,15 +71,14 @@ What stops it:
 - **Confinement.** Paths that arrive from a peer are validated (`safepath.Check`) and every file operation goes through an `os.Root` opened on the receiving library. A peer cannot name a path outside that library, inside `.synk`, or through a symlink; writes land in the library or nowhere.
 - **Least content.** A device serves only content its own index referenced, and only to a device the library is shared with (`ShareWith` is enforced on both sides). A peer cannot pull another library's bytes. Sharing with every paired device is a setting of its own, so unpairing a library's last listed device leaves it shared with no device rather than with all of them ([decision 0020](decisions/0020-sharing-with-every-device-is-explicit.md)).
 - **Bounded damage per connection.** Wants are limited to blobs the received index needs; unsolicited blobs end the session; sizes are bounded by the index; received bytes are hash-verified before storage.
-- **The vault.** Every overwrite and delete takes a vault snapshot first, and a snapshot failure aborts the change (rule 4). So even a peer that deletes everything shared with it leaves the previous bytes in the receiving device's vault, restorable with `synk restore`.
+- **The vault.** Every overwrite and delete takes a vault snapshot first, and a snapshot failure aborts the change (rule 4). No limit removes a file's last copy, so even a peer that deletes everything shared with it leaves the previous bytes in the receiving device's vault, restorable with `synk restore`, until the user clears them ([decision 0021](decisions/0021-the-vault-keeps-last-copies-and-holds-incoming-mass-deletes.md)).
+- **The brake, on both sides.** A delete a peer sends is braked as the receiving device's own scan's are: more than 50 files, or more than a tenth of a library, losing their content at once are held until the user confirms or restores them there. Confirmed, their vault copies are held beyond every limit until the user releases them.
 
 What remains, said plainly:
 
-- A compromised paired device can **change or delete anything in the libraries it is shared with**, on every device that shares them. Pairing is the trust boundary; this is inherent to sync. The vault makes it recoverable, not preventable.
+- A compromised paired device can **change or delete anything in the libraries it is shared with**, on every device that shares them. Pairing is the trust boundary; this is inherent to sync. The vault makes it recoverable, not preventable. Deleting below the brake, a few files at a time, gets past it; overwriting a file again and again pushes its older versions past the vault's count and age limits. Each file's last copy stays all the same, and raising the limits, or setting them to 0, keeps more.
 - It can exhaust disk or connections within the limits above, which shows up as failed syncs, not lost data.
 - It can send an index claiming counts under this device's replica key that this device never made. This device then reads its own index as rolled back and starts a new replica key ([decision 0019](decisions/0019-an-index-is-bound-to-its-folder-and-data-folder.md)). That costs conflict copies, which keep both versions, and one session that ends with an error; nothing is replaced or deleted because of it.
-
-The mass-delete brake (a scan that would delete more than 50 files, or a tenth of a library, holds them for confirmation) applies to deletes a device's **own** scan finds. A delete that arrives from a peer is snapshotted and applied; putting the same brake on the receiving side is a possible later hardening, recorded as a limit here until then.
 
 ### The relay operator
 

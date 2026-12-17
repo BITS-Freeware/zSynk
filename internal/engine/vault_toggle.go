@@ -41,6 +41,7 @@ func (n *Node) EnableVaultEncryption(passphrase string) error {
 		return err
 	}
 	n.Vault = nv
+	n.applyVaultLimitsLocked()
 	se := vault.NewCipher(key)
 	n.Store.SetSealer(se)
 	if _, err := n.Store.SealAtRest(); err != nil {
@@ -68,6 +69,7 @@ func (n *Node) DisableVaultEncryption(passphrase string) error {
 		return err
 	}
 	n.Vault = nv
+	n.applyVaultLimitsLocked()
 	n.Store.SetSealer(nil)
 	return nil
 }

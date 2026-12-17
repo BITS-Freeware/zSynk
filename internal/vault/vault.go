@@ -21,12 +21,21 @@ import (
 	"github.com/BITS-Freeware/zSynk/internal/packages"
 )
 
-// Retention, unless a Vault says otherwise.
+// Retention, unless the user sets otherwise (decision 0021).
 const (
-	keepDefault     = 20
-	maxAgeDefault   = 30 * 24 * time.Hour
-	maxBytesDefault = 10 << 30
+	KeepDefault     = 20
+	MaxAgeDefault   = 30 * 24 * time.Hour
+	MaxBytesDefault = 10 << 30
+
+	keepDefault = KeepDefault
 )
+
+// ReasonMassDelete marks the copies a mass delete left. They are held:
+// no limit removes them until the user releases them.
+const ReasonMassDelete = "pre-mass-delete"
+
+// heldMarker is the file in a version's directory that holds it.
+const heldMarker = "held"
 
 // tmpGrace is how long a snapshot may take before Prune counts what it's
 // writing as left by a crash.
@@ -57,13 +66,17 @@ type EntryMeta struct {
 type Vault struct {
 	Root string
 	// Keep is how many versions of each path are kept. MaxAge is how long
-	// versions and quarantined content are kept, though each path keeps
-	// its newest version. MaxBytes bounds what they all take: quarantined
-	// content goes first, then the oldest versions, and each path's newest
-	// version last.
+	// versions and quarantined content are kept. MaxBytes bounds what they
+	// all take: quarantined content goes first, then the oldest versions.
+	// 0 is no limit. No limit removes a path's newest version, which is
+	// the only copy of what was replaced or deleted, or a held version;
+	// Usage says when those alone go over MaxBytes (decision 0021).
 	Keep     int
 	MaxAge   time.Duration
 	MaxBytes int64
+
+	// usage is what the last Prune found the vault holds.
+	usage Usage
 
 	// mu keeps Prune from removing a version that's being read, and from
 	// removing a directory a snapshot is about to use.
@@ -84,11 +97,34 @@ type Version struct {
 	Kind string    `json:"kind"`
 	Hash string    `json:"hash"`
 	At   time.Time `json:"at"`
-	// Reason is "pre-overwrite" for content that was replaced, and
-	// "pre-delete" for content that was deleted.
+	// Reason is "pre-overwrite" for content that was replaced,
+	// "pre-delete" for content that was deleted, and ReasonMassDelete for
+	// content a mass delete removed.
 	Reason string `json:"reason"`
 	// Size is how many bytes the copy holds.
 	Size int64 `json:"size"`
+	// Held is true until the user releases a mass delete's copy; no limit
+	// removes it until then.
+	Held bool `json:"held,omitempty"`
+}
+
+// Usage is what the vault holds, as of the last Prune.
+type Usage struct {
+	// Known is false until the vault has been pruned once.
+	Known bool `json:"known"`
+	// Bytes is what every kept version and quarantined item holds.
+	Bytes int64 `json:"bytes"`
+	// Held and HeldBytes count the copies held for the user.
+	Held      int   `json:"held"`
+	HeldBytes int64 `json:"heldBytes"`
+	// MaxBytes is the size limit Prune worked to; 0 is no limit.
+	MaxBytes int64 `json:"maxBytes"`
+}
+
+// Over reports whether the vault holds more than its size limit allows,
+// which happens when the newest and held copies alone take more.
+func (u Usage) Over() bool {
+	return u.Known && u.MaxBytes > 0 && u.Bytes > u.MaxBytes
 }
 
 // Open opens the vault at root. A key of nil opens a plaintext vault; a
@@ -99,7 +135,7 @@ func Open(root string, key []byte) (*Vault, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &Vault{Root: root, Keep: keepDefault, MaxAge: maxAgeDefault, MaxBytes: maxBytesDefault, key: key}
+	v := &Vault{Root: root, Keep: KeepDefault, MaxAge: MaxAgeDefault, MaxBytes: MaxBytesDefault, key: key}
 	if err := os.MkdirAll(filepath.Join(root, "versions"), 0o700); err != nil {
 		return nil, err
 	}
@@ -157,6 +193,11 @@ func (v *Vault) snapshot(folderID, rel, hash string, kind packages.Kind, reason 
 	}
 	if err := v.sealDir(tmp); err != nil {
 		return nil, err
+	}
+	if reason == ReasonMassDelete {
+		if err := atomicfile.WriteFile(filepath.Join(tmp, heldMarker), nil, 0o600); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.Rename(tmp, final); err != nil {
 		return nil, err
@@ -266,7 +307,12 @@ func readVersion(dir string, key []byte) (Version, error) {
 	if err != nil {
 		return Version{}, err
 	}
-	return Version{ID: filepath.Base(dir), Path: m.Path, Kind: m.Kind, Hash: m.Hash, At: m.At, Reason: m.Reason, Size: size}, nil
+	return Version{ID: filepath.Base(dir), Path: m.Path, Kind: m.Kind, Hash: m.Hash, At: m.At, Reason: m.Reason, Size: size, Held: isHeld(dir)}, nil
+}
+
+// isHeld reports whether the version in dir is held for the user.
+func isHeld(dir string) bool {
+	return exists(filepath.Join(dir, heldMarker))
 }
 
 // versionsIn reads the versions in a path's directory, leaving out any
@@ -352,10 +398,48 @@ func sizeOf(p string) (int64, error) {
 // Prune removes the versions and quarantined content that retention no
 // longer keeps, and what interrupted snapshots left. It returns how many
 // versions and quarantined items it removed, and how many bytes of content
-// everything it removed held.
+// everything it removed held. Afterwards Usage says what the vault holds.
 func (v *Vault) Prune(now time.Time) (removed int, freed int64, err error) {
 	v.mu.Lock()
-	doomed, err := v.doomed(now)
+	doomed, usage, err := v.doomed(now)
+	v.mu.Unlock()
+	removed, freed, failed, rerr := v.remove(doomed)
+	v.mu.Lock()
+	usage.Bytes += failed
+	v.usage = usage
+	v.mu.Unlock()
+	return removed, freed, errors.Join(err, rerr)
+}
+
+// SetLimits sets Keep, MaxAge, and MaxBytes; 0 is no limit.
+func (v *Vault) SetLimits(keep int, maxAge time.Duration, maxBytes int64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.Keep, v.MaxAge, v.MaxBytes = keep, maxAge, maxBytes
+}
+
+// Measure is what the vault would hold if Prune ran at now, without
+// removing anything.
+func (v *Vault) Measure(now time.Time) (Usage, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	_, usage, err := v.doomed(now)
+	return usage, err
+}
+
+// Usage is what the vault held after the last Prune.
+func (v *Vault) Usage() Usage {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.usage
+}
+
+// remove removes what Prune or Clear chose, and the folders that leaves
+// empty. It returns how many versions and quarantined items it removed,
+// the bytes of content everything it removed held, and the bytes of the
+// versions and items it couldn't remove.
+func (v *Vault) remove(doomed []victim) (removed int, freed, failed int64, err error) {
+	v.mu.Lock()
 	// Renaming is quick, so the lock isn't held while large trees are
 	// removed.
 	var gone []victim
@@ -364,6 +448,9 @@ func (v *Vault) Prune(now time.Time) (removed int, freed int64, err error) {
 			to := filepath.Join(filepath.Dir(d.dir), gonePrefix+name)
 			if rerr := os.Rename(d.dir, to); rerr != nil {
 				err = errors.Join(err, rerr)
+				if d.item {
+					failed += d.size
+				}
 				continue
 			}
 			d.dir = to
@@ -393,7 +480,7 @@ func (v *Vault) Prune(now time.Time) (removed int, freed int64, err error) {
 			}
 		}
 	}
-	return removed, freed, err
+	return removed, freed, failed, err
 }
 
 // victim is something Prune removes. item is false for what interrupted
@@ -404,21 +491,17 @@ type victim struct {
 	item bool
 }
 
-// doomed lists what Prune removes.
-func (v *Vault) doomed(now time.Time) ([]victim, error) {
+// doomed lists what Prune removes, and what the vault holds once it has.
+// A limit of 0 is no limit. No limit removes a path's newest version or a
+// held one; they count towards the size limit all the same, so the vault
+// can go over it, and Usage says so.
+func (v *Vault) doomed(now time.Time) ([]victim, Usage, error) {
 	keep, maxAge, maxBytes := v.Keep, v.MaxAge, v.MaxBytes
-	if keep <= 0 {
-		keep = keepDefault
-	}
-	if maxAge <= 0 {
-		maxAge = maxAgeDefault
-	}
-	if maxBytes <= 0 {
-		maxBytes = maxBytesDefault
-	}
+	usage := Usage{Known: true, MaxBytes: max(maxBytes, 0)}
+	tooOld := func(at time.Time) bool { return maxAge > 0 && now.Sub(at) > maxAge }
 	// What the count and age rules keep, the size rule may remove: first
 	// quarantined content, then versions other than each path's newest,
-	// then those, oldest first.
+	// oldest first.
 	type kept struct {
 		victim
 		rank int
@@ -437,7 +520,7 @@ func (v *Vault) doomed(now time.Time) ([]victim, error) {
 	}
 	libs, err := subdirs(filepath.Join(v.Root, "versions"))
 	if err != nil {
-		return nil, err
+		return nil, Usage{}, err
 	}
 	for _, lib := range libs {
 		paths, err := subdirs(lib)
@@ -466,17 +549,22 @@ func (v *Vault) doomed(now time.Time) ([]victim, error) {
 					at, _ := stampOf(e.Name())
 					size, err := plainSizeOf(filepath.Join(dir, "content"))
 					errs = append(errs, err)
+					if isHeld(dir) {
+						usage.Held++
+						usage.HeldBytes += size
+						usage.Bytes += size
+						continue
+					}
 					versions = append(versions, kept{victim{dir, size, true}, 1, at})
 				}
 			}
 			for i, ver := range versions {
-				newest := i == len(versions)-1
 				switch {
-				case i < len(versions)-keep, !newest && now.Sub(ver.at) > maxAge:
+				case i == len(versions)-1:
+					// The newest version, which may be the only copy.
+					usage.Bytes += ver.size
+				case keep > 0 && i < len(versions)-keep, tooOld(ver.at):
 					out = append(out, ver.victim)
-				case newest:
-					ver.rank = 2
-					candidates = append(candidates, ver)
 				default:
 					candidates = append(candidates, ver)
 				}
@@ -505,7 +593,7 @@ func (v *Vault) doomed(now time.Time) ([]victim, error) {
 		}
 		size, err := plainSizeOf(dir)
 		errs = append(errs, err)
-		if now.Sub(at) > maxAge {
+		if tooOld(at) {
 			out = append(out, victim{dir, size, true})
 		} else {
 			candidates = append(candidates, kept{victim{dir, size, true}, 0, at})
@@ -533,21 +621,121 @@ func (v *Vault) doomed(now time.Time) ([]victim, error) {
 		errs = append(errs, err)
 	}
 
-	var total int64
 	for _, c := range candidates {
-		total += c.size
+		usage.Bytes += c.size
 	}
 	slices.SortStableFunc(candidates, func(a, b kept) int {
 		return cmp.Or(cmp.Compare(a.rank, b.rank), a.at.Compare(b.at))
 	})
 	for _, c := range candidates {
-		if total <= maxBytes {
+		if maxBytes <= 0 || usage.Bytes <= maxBytes {
 			break
 		}
 		out = append(out, c.victim)
-		total -= c.size
+		usage.Bytes -= c.size
 	}
-	return out, errors.Join(errs...)
+	return out, usage, errors.Join(errs...)
+}
+
+// Release lets retention apply again to the copies held in library
+// folderID, or in every library if folderID is empty. It returns how many
+// it released. The next Prune removes those the limits don't keep.
+func (v *Vault) Release(folderID string) (int, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	libs, err := v.libraryDirs(folderID)
+	if err != nil {
+		return 0, err
+	}
+	released := 0
+	var errs []error
+	for _, lib := range libs {
+		paths, err := subdirs(lib)
+		errs = append(errs, err)
+		for _, p := range paths {
+			names, err := versionNames(p)
+			errs = append(errs, err)
+			for _, name := range names {
+				err := os.Remove(filepath.Join(p, name, heldMarker))
+				switch {
+				case err == nil:
+					released++
+				case !errors.Is(err, fs.ErrNotExist):
+					errs = append(errs, err)
+				}
+			}
+		}
+	}
+	return released, errors.Join(errs...)
+}
+
+// Clear removes every version kept in library folderID before cutoff,
+// each path's newest included, except held ones. An empty folderID clears
+// every library, and quarantined content from before cutoff as well. It
+// returns how many versions and quarantined items it removed, and how many
+// bytes they held.
+func (v *Vault) Clear(folderID string, cutoff time.Time) (removed int, freed int64, err error) {
+	v.mu.Lock()
+	libs, err := v.libraryDirs(folderID)
+	var doomed []victim
+	var errs []error
+	before := func(name string) bool {
+		at, ok := stampOf(name)
+		return ok && at.Before(cutoff)
+	}
+	for _, lib := range libs {
+		paths, err := subdirs(lib)
+		errs = append(errs, err)
+		for _, p := range paths {
+			names, err := versionNames(p)
+			errs = append(errs, err)
+			for _, name := range names {
+				dir := filepath.Join(p, name)
+				if !before(name) || isHeld(dir) {
+					continue
+				}
+				size, err := plainSizeOf(filepath.Join(dir, "content"))
+				errs = append(errs, err)
+				doomed = append(doomed, victim{dir, size, true})
+			}
+		}
+	}
+	if folderID == "" {
+		quarantine := filepath.Join(v.Root, "quarantine")
+		ents, qerr := os.ReadDir(quarantine)
+		if qerr != nil && !errors.Is(qerr, fs.ErrNotExist) {
+			errs = append(errs, qerr)
+		}
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), ".") || !before(e.Name()) {
+				continue
+			}
+			dir := filepath.Join(quarantine, e.Name())
+			size, err := plainSizeOf(dir)
+			errs = append(errs, err)
+			doomed = append(doomed, victim{dir, size, true})
+		}
+	}
+	v.mu.Unlock()
+	removed, freed, _, rerr := v.remove(doomed)
+	return removed, freed, errors.Join(err, errors.Join(errs...), rerr)
+}
+
+// libraryDirs lists the versions folders of library folderID, or of every
+// library if folderID is empty.
+func (v *Vault) libraryDirs(folderID string) ([]string, error) {
+	versions := filepath.Join(v.Root, "versions")
+	if folderID == "" {
+		return subdirs(versions)
+	}
+	if folderID != filepath.Base(folderID) || strings.HasPrefix(folderID, ".") {
+		return nil, fmt.Errorf("vault: invalid library %q", folderID)
+	}
+	dir := filepath.Join(versions, folderID)
+	if !exists(dir) {
+		return nil, nil
+	}
+	return []string{dir}, nil
 }
 
 // subdirs lists the directories in dir that aren't work in progress.
@@ -632,17 +820,19 @@ func writeMeta(dir string, meta *EntryMeta) error {
 	return atomicfile.WriteFile(filepath.Join(dir, "meta.json"), b, 0o600)
 }
 
+// prune enforces the count limit on one path's versions after a snapshot,
+// leaving held versions alone.
 func (v *Vault) prune(dir string) {
-	keep := v.Keep
-	if keep <= 0 {
-		keep = keepDefault
+	if v.Keep <= 0 {
+		return
 	}
-	versions, err := versionNames(dir)
+	names, err := versionNames(dir)
 	if err != nil {
 		return
 	}
-	for i := 0; i < len(versions)-keep; i++ {
-		_ = os.RemoveAll(filepath.Join(dir, versions[i]))
+	names = slices.DeleteFunc(names, func(name string) bool { return isHeld(filepath.Join(dir, name)) })
+	for i := 0; i < len(names)-v.Keep; i++ {
+		_ = os.RemoveAll(filepath.Join(dir, names[i]))
 	}
 }
 

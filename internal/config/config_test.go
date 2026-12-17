@@ -85,3 +85,31 @@ func TestANewConfigIsTheCurrentVersion(t *testing.T) {
 		t.Fatalf("version %d; want %d", f.Version, CurrentVersion)
 	}
 }
+
+// The vault's limits are settings: left out, the defaults; 0, no limit;
+// below 0, refused rather than guessed at (decision 0021).
+func TestVaultLimitsAreSettings(t *testing.T) {
+	dir := t.TempDir()
+	f, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.VaultLimits(); got != DefaultVault {
+		t.Fatalf("a new config's vault limits are %+v, want the defaults", got)
+	}
+	f.Vault = &VaultSettings{KeepVersions: 0, MaxAgeDays: 365, MaxBytes: 0}
+	if err := Save(dir, f); err != nil {
+		t.Fatal(err)
+	}
+	f, err = Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.VaultLimits(); got != (VaultSettings{MaxAgeDays: 365}) {
+		t.Fatalf("saved vault limits read back as %+v", got)
+	}
+	write(t, dir, `{"version": 2, "vault": {"keepVersions": -1}}`)
+	if _, err := Load(dir); err == nil {
+		t.Fatal("a negative vault limit loaded")
+	}
+}

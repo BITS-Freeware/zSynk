@@ -70,6 +70,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/doctor", s.doctor)
 	mux.HandleFunc("POST /v1/config/name", s.setDeviceName)
 	mux.HandleFunc("POST /v1/config/relay", s.setRelay)
+	mux.HandleFunc("GET /v1/vault", s.vaultState)
+	mux.HandleFunc("POST /v1/vault/settings", s.setVaultSettings)
+	mux.HandleFunc("POST /v1/vault/release", s.releaseVault)
+	mux.HandleFunc("POST /v1/vault/clear", s.clearVault)
 	mux.HandleFunc("POST /v1/config/encryption/enable", s.enableEncryption)
 	mux.HandleFunc("POST /v1/config/encryption/disable", s.disableEncryption)
 	mux.HandleFunc("GET /v1/login", s.getLogin)
@@ -459,7 +463,26 @@ func Diagnose(st engine.Status) Report {
 			}
 		}
 	}
+	if u := st.Vault.Usage; u.Over() {
+		msg := fmt.Sprintf("Vault: holds %s, over its %s limit, because no limit removes a file's last copy", SizeText(u.Bytes), SizeText(u.MaxBytes))
+		if u.Held > 0 {
+			msg += fmt.Sprintf(" or the %d copies mass deletes left (%s) before you release them", u.Held, SizeText(u.HeldBytes))
+		}
+		issues = append(issues, msg+". Raise the limit, or clear or release copies you don't need")
+	}
 	return Report{OK: len(issues) == 0, Issues: issues, Status: st}
+}
+
+// SizeText says how big n bytes are, in the decimal units Finder uses.
+func SizeText(n int64) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d B", n)
+	}
+	f, unit := float64(n)/1000, 0
+	for ; f >= 999.95 && unit < 5; unit++ {
+		f /= 1000
+	}
+	return fmt.Sprintf("%.1f %cB", f, "KMGTPE"[unit])
 }
 
 // setIgnore replaces a library's per-device ignore patterns. Selective

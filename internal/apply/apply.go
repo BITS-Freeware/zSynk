@@ -60,6 +60,10 @@ type Env struct {
 	ig       *ignore.Matcher
 	// execBits is whether the library's file system keeps executable bits.
 	execBits bool
+	// MassDelete names the paths whose deletes the user confirmed as part
+	// of a mass delete. Their vault copies are held until the user
+	// releases them (decision 0021).
+	MassDelete map[string]bool
 }
 
 // Open prepares to apply changes to the library at libRoot. The library
@@ -437,7 +441,11 @@ func (e *Env) applyDelete(op reconcile.Op, idx *reconcile.Index) error {
 	if err := e.root.Mkdir(stage, 0o700); err != nil {
 		return e.rollback(tx, "delete", rel, stage, err)
 	}
-	if err := e.snapshotUnchanged(rel, st, cur, "pre-delete"); err != nil {
+	reason := "pre-delete"
+	if e.MassDelete[rel] {
+		reason = vault.ReasonMassDelete
+	}
+	if err := e.snapshotUnchanged(rel, st, cur, reason); err != nil {
 		return e.rollback(tx, "delete", rel, stage, err)
 	}
 	if err := e.log(tx, journal.StatusPrepared, "delete", rel, cur.Hash, ""); err != nil {

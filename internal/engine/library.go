@@ -280,7 +280,7 @@ func (n *Node) opsFor(lib *config.Library, local, remote *reconcile.Index) []rec
 		}
 		out = append(out, op)
 	}
-	return out
+	return n.brakeIncomingLocked(lib.ID, local, remote, out)
 }
 
 // under reports whether p or a folder above it is in set.
@@ -315,7 +315,7 @@ func brake(prev, next *reconcile.Index, deleted []string, confirmed map[string]b
 	if all {
 		return lossy
 	}
-	if len(lossy) < brakeMin || len(lossy) <= brakeMax && len(lossy)*10 <= liveEntries(prev) {
+	if !tooManyDeletes(len(lossy), liveEntries(prev)) {
 		return nil
 	}
 	return lossy
@@ -331,47 +331,67 @@ func liveEntries(idx *reconcile.Index) int {
 	return live
 }
 
-// HeldDeletes lists the deletes found in library id that wait for
-// confirmation, as of its last scan.
+// HeldDeletes lists the deletes held in library id until the user
+// confirms or restores them: those its last scan found here, and those
+// peers sent, sorted.
 func (n *Node) HeldDeletes(id string) []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return slices.Clone(n.held[id])
+	return n.allHeldLocked(id)
 }
 
-// ConfirmDeletes sends the held deletes for library id to peers. If seen
-// isn't nil, it must list exactly the deletes being held, so a user can't
-// confirm deletes they weren't shown. It returns the confirmed paths.
+// ConfirmDeletes lets the held deletes in library id through: those found
+// here go to peers, and those peers sent are applied here, their copies
+// held in the vault until the user releases them. If seen isn't nil, it
+// must list exactly the deletes being held, so a user can't confirm
+// deletes they weren't shown. It returns the confirmed paths.
 func (n *Node) ConfirmDeletes(id string, seen []string) ([]string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, err := n.heldLocked(id); err != nil {
+		return nil, err
+	}
+	all, held, incoming := n.allHeldLocked(id), n.held[id], n.incomingLocked(id)
+	if seen != nil && !sameSet(seen, all) {
+		return nil, ErrHeldChanged
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	if len(held) > 0 {
+		n.confirmed[id] = setOf(held)
+		if _, err := n.scanLocked(id); err != nil {
+			return nil, err
+		}
+	}
+	if len(incoming) > 0 {
+		if err := n.applyIncomingLocked(id, incoming); err != nil {
+			return all, err
+		}
+	}
+	return all, nil
+}
+
+// RestoreDeletes keeps the files whose deletes are held in library id.
+// Those deleted here are put back from this device's copies of their
+// content; any it can't put back return from a peer at the next sync.
+// Those peers deleted stay, and go back to those peers at the next sync.
+// It returns the paths it restored or left for peers to restore.
+func (n *Node) RestoreDeletes(id string) ([]string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	held, err := n.heldLocked(id)
 	if err != nil {
 		return nil, err
 	}
-	if seen != nil && !sameSet(seen, held) {
-		return nil, ErrHeldChanged
+	all, incoming := n.allHeldLocked(id), n.incomingLocked(id)
+	if len(incoming) > 0 {
+		if err := n.restoreIncomingLocked(id, incoming); err != nil {
+			return all, err
+		}
 	}
 	if len(held) == 0 {
-		return nil, nil
-	}
-	n.confirmed[id] = setOf(held)
-	if _, err := n.scanLocked(id); err != nil {
-		return nil, err
-	}
-	return held, nil
-}
-
-// RestoreDeletes puts back the files whose deletes are held for library id,
-// from this device's copies of their content. Any it can't put back return
-// from a peer at the next sync. It returns the paths it restored or left
-// for peers to restore.
-func (n *Node) RestoreDeletes(id string) ([]string, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	held, err := n.heldLocked(id)
-	if err != nil || len(held) == 0 {
-		return nil, err
+		return all, nil
 	}
 	lib := n.Config.LibraryByID(id)
 	env, err := apply.Open(lib.Path, lib.ID, n.Store, n.Vault, n.Journal)
@@ -394,9 +414,9 @@ func (n *Node) RestoreDeletes(id string) ([]string, error) {
 	n.held[id] = nil
 	_, applyErr := env.Apply(ops, idx)
 	if err := n.saveIndex(idx); err != nil {
-		return held, errors.Join(applyErr, err)
+		return all, errors.Join(applyErr, err)
 	}
-	return held, applyErr
+	return all, applyErr
 }
 
 // heldLocked returns the deletes held for library id, scanning it first if

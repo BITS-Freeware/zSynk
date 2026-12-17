@@ -92,7 +92,9 @@ func TestSessionsReleaseWhatTheyNeed(t *testing.T) {
 	}
 }
 
-// The loop removes what the store doesn't need.
+// The loop removes what the store doesn't need, and the versions the
+// vault's limits don't keep. It never removes a file's last copy; when
+// those alone go over the size limit, it says so (decision 0021).
 func TestLoopCollectsGarbage(t *testing.T) {
 	tick(t, 20*time.Millisecond)
 	n := openNode(t, "Mac")
@@ -102,25 +104,30 @@ func TestLoopCollectsGarbage(t *testing.T) {
 	must(t, err)
 	agedStore(t, n)
 	n.Vault.MaxBytes = 1
-	_, err = n.Vault.SnapshotFile("notes", "a.md", strings.NewReader("old"), atomicfile.HashBytes([]byte("old")), "pre-overwrite")
-	must(t, err)
+	for _, content := range []string{"old", "new"} {
+		_, err = n.Vault.SnapshotFile("notes", "a.md", strings.NewReader(content), atomicfile.HashBytes([]byte(content)), "pre-overwrite")
+		must(t, err)
+	}
 	run(t, n)
-	kept := func() bool {
+	versions := func() int {
 		vs, err := n.Vault.Versions("notes", "a.md")
 		must(t, err)
-		return len(vs) > 0
+		return len(vs)
 	}
-	for deadline := time.Now().Add(10 * time.Second); n.Store.Has(unused) || kept(); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); n.Store.Has(unused) || versions() > 1; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the loop kept content nothing needs, or a version over the vault's limit")
 		}
 	}
-	for _, line := range []string{"INFO removed unused content", "INFO removed old versions"} {
+	for _, line := range []string{"INFO removed unused content", "INFO removed old versions", "WARN the vault holds more than its size limit"} {
 		for deadline := time.Now().Add(5 * time.Second); count(rec.messages(), line) != 1; time.Sleep(20 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatalf("the loop didn't log %q once:\n%s", line, strings.Join(rec.messages(), "\n"))
 			}
 		}
+	}
+	if got := versions(); got != 1 {
+		t.Fatalf("the loop left %d versions of a.md, want its last copy", got)
 	}
 }
 

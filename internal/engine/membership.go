@@ -69,6 +69,7 @@ func (n *Node) RemoveLibrary(id string) error {
 	delete(n.scans, id)
 	delete(n.held, id)
 	delete(n.confirmed, id)
+	delete(n.heldIn, id)
 	delete(n.scanErrs, id)
 	delete(n.folds, id)
 	delete(n.recovered, id)
@@ -113,6 +114,10 @@ func (n *Node) Unpair(deviceID string) error {
 		if p.device == deviceID {
 			delete(n.synced, p)
 		}
+	}
+	// Deletes held from the device are dropped: the files stay.
+	for id := range n.heldIn {
+		delete(n.heldIn[id], deviceID)
 	}
 	if err := n.saveConfigLocked(); err != nil {
 		return err

@@ -61,12 +61,17 @@ func (n *Node) tidy() {
 	case removed > 0:
 		n.Log.Info("removed unused content", "files", removed, "bytes", freed)
 	}
-	removed, freed, err = n.Vault.Prune(time.Now())
+	v := n.vault()
+	removed, freed, err = v.Prune(time.Now())
 	switch {
 	case err != nil:
 		n.Log.Warn("couldn't remove old versions", "err", err)
 	case removed > 0:
 		n.Log.Info("removed old versions", "versions", removed, "bytes", freed)
+	}
+	if u := v.Usage(); u.Over() {
+		n.Log.Warn("the vault holds more than its size limit", "bytes", u.Bytes, "maxBytes", u.MaxBytes, "held", u.Held,
+			"why", "no limit removes a file's last copy, or a mass delete's copies before you release them")
 	}
 }
 

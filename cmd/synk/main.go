@@ -84,6 +84,8 @@ func main() {
 		err = cmdRelay(args)
 	case "encrypt":
 		err = cmdEncrypt(args)
+	case "vault":
+		err = cmdVault(args)
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -123,9 +125,16 @@ Usage:
   synk ignore --library ID [--add PAT]... [--remove PAT]... [--clear]
   synk relay [wss://HOST | clear]
   synk encrypt [--off] [--passphrase PASS]
+  synk vault
+  synk vault set [--keep N] [--max-age DAYS] [--max-size SIZE]
+  synk vault release [--library ID]
+  synk vault clear --older-than DAYS [--library ID]
 
 Before a sync replaces or deletes a file, Synk keeps a copy: synk versions
-lists them, and synk restore puts one back. synk pause stops a library
+lists them, and synk restore puts one back. synk vault shows how much
+history is kept, and synk vault set changes it; 0 is no limit. No limit
+removes a file's last copy, or what a mass delete left before synk vault
+release; synk vault clear removes old copies when you choose. synk pause stops a library
 syncing until synk resume; synk remove stops syncing it and keeps its
 files, its versions, and its index; synk unpair forgets a paired device.
 
@@ -1122,12 +1131,5 @@ func why(reason string) string {
 
 // size says how big n bytes are, in the decimal units Finder uses.
 func size(n int64) string {
-	if n < 1000 {
-		return fmt.Sprintf("%d B", n)
-	}
-	f, unit := float64(n)/1000, 0
-	for ; f >= 999.95 && unit < 5; unit++ {
-		f /= 1000
-	}
-	return fmt.Sprintf("%.1f %cB", f, "KMGTPE"[unit])
+	return api.SizeText(n)
 }

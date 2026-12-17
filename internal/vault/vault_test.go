@@ -165,7 +165,7 @@ func TestPruneByAge(t *testing.T) {
 }
 
 // Over MaxBytes, Prune removes quarantined content first, then versions
-// other than each path's newest, and those last, oldest first each time.
+// other than each path's newest, oldest first; never a path's newest.
 func TestPruneBySize(t *testing.T) {
 	v := open(t)
 	hundred := strings.Repeat("x", 100)
@@ -193,14 +193,13 @@ func TestPruneBySize(t *testing.T) {
 	prune(350, 1, 2, 1, 0)
 	// b.md's only version is the oldest, but a.md has another.
 	prune(250, 1, 1, 1, 0)
-	prune(150, 1, 1, 0, 0)
-	if _, err := os.Stat(v.PathDir("lib", "b.md")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("b.md's empty folder is left: %v", err)
+	// What's left is each path's only copy, which no limit removes
+	// (decision 0021); the vault reports that it's over instead.
+	prune(150, 0, 1, 1, 0)
+	if u := v.Usage(); !u.Over() || u.Bytes != 200 {
+		t.Fatalf("usage %+v; want 200 bytes, over the limit", u)
 	}
-	prune(50, 1, 0, 0, 0)
-	if _, err := os.Stat(filepath.Join(v.Root, "versions", "lib")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the library's empty folder is left: %v", err)
-	}
+	prune(50, 0, 1, 1, 0)
 }
 
 // Lowering Keep removes the oldest versions over it.
@@ -242,20 +241,6 @@ func TestPruneRemovesLeftovers(t *testing.T) {
 	}
 	if len(names) != 2 || names[0] != tmpPrefix+"writing" || !versionID(names[1]) {
 		t.Fatalf("left %q", names)
-	}
-}
-
-// Limits left at zero are the defaults, not "keep nothing".
-func TestZeroLimitsMeanDefaults(t *testing.T) {
-	v := open(t)
-	v.Keep, v.MaxAge, v.MaxBytes = 0, 0, 0
-	snap(t, v, "a.md", "one", "pre-overwrite")
-	snap(t, v, "a.md", "two", "pre-overwrite")
-	if removed, _, err := v.Prune(time.Now().Add(time.Hour)); err != nil || removed != 0 {
-		t.Fatalf("removed %d, %v", removed, err)
-	}
-	if got := contents(t, v, "a.md"); !slices.Equal(got, []string{"two", "one"}) {
-		t.Fatalf("a.md keeps %q", got)
 	}
 }
 
