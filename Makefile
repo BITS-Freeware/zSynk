@@ -80,8 +80,8 @@ release: build
 	xcodegen generate
 	xcodebuild -project Synk.xcodeproj -scheme Synk -configuration Release \
 		-destination 'platform=macOS' -derivedDataPath .build/release build $(SIGN_ARGS)
-	codesign --verify --deep --strict .build/release/Build/Products/Release/Synk.app
-	@echo "Verified: .build/release/Build/Products/Release/Synk.app"
+	codesign --verify --deep --strict .build/release/Build/Products/Release/zSynk.app
+	@echo "Verified: .build/release/Build/Products/Release/zSynk.app"
 
 # The iOS framework is generated from the mobile package with gomobile.
 # The x/mobile version comes from go.mod so the framework matches the

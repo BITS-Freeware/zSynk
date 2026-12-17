@@ -100,7 +100,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `Synk — keep writing, not wiring.
+	fmt.Fprintf(os.Stderr, `zSynk — keep writing, not wiring.
 
 Usage:
   synk init [--name NAME]
@@ -130,16 +130,17 @@ Usage:
   synk vault release [--library ID]
   synk vault clear --older-than DAYS [--library ID]
 
-Before a sync replaces or deletes a file, Synk keeps a copy: synk versions
+Before a sync replaces or deletes a file, zSynk keeps a copy: synk versions
 lists them, and synk restore puts one back. synk vault shows how much
 history is kept, and synk vault set changes it; 0 is no limit. No limit
 removes a file's last copy, or what a mass delete left before synk vault
-release; synk vault clear removes old copies when you choose. synk pause stops a library
-syncing until synk resume; synk remove stops syncing it and keeps its
-files, its versions, and its index; synk unpair forgets a paired device.
+release; synk vault clear removes old copies when you choose. synk pause
+stops a library syncing until synk resume; synk remove stops syncing it
+and keeps its files, its versions, and its index; synk unpair forgets a
+paired device.
 
 While synk serve is running, the other commands go through its local API.
-What Synk changes and what goes wrong is logged to synk.log in the data
+What zSynk changes and what goes wrong is logged to synk.log in the data
 directory, which synk log shows; synk serve -v logs every sync as well.
 
 Data directory: $SYNK_DIR or platform default.
@@ -293,7 +294,7 @@ func cmdServe(args []string) error {
 		return err
 	}
 	defer ln.Close()
-	fmt.Printf("Synk %s listening for peers on %s\n", n.Device.DeviceID, ln.Addr())
+	fmt.Printf("zSynk %s listening for peers on %s\n", n.Device.DeviceID, ln.Addr())
 	fmt.Printf("Local API on http://%s (token in %s)\n", srv.Addr(), api.TokenPath(n.DataDir))
 	n.Log.Info("started", "device", n.Device.Name, "peers", ln.Addr().String(), "api", srv.Addr())
 	ctx, cancel := context.WithCancel(context.Background())
@@ -964,7 +965,7 @@ func cmdRemove(args []string) error {
 		} else if err := t.node.RemoveLibrary(id); err != nil {
 			return err
 		}
-		fmt.Printf("Removed %s. Synk keeps its files, its versions, and its index;\n", id)
+		fmt.Printf("Removed %s. zSynk keeps its files, its versions, and its index;\n", id)
 		fmt.Println("enabling the folder again picks up where it left off.")
 		return nil
 	})

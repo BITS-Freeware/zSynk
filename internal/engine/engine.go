@@ -103,7 +103,7 @@ type Node struct {
 
 // ErrInUse means another Node, usually `synk serve` in another process,
 // has the data folder open.
-var ErrInUse = errors.New("engine: another Synk process is using the data folder")
+var ErrInUse = errors.New("engine: another zSynk process is using the data folder")
 
 // LockPath is the file whose lock gives one Node at a time the data folder.
 func LockPath(dataDir string) string {

@@ -1,11 +1,11 @@
-Synk
+zSynk
 Copyright 2026 Corey J. Mahler
 
 This product includes original work licensed under the Apache License, Version 2.0.
 
 Syncthing
 ---------
-Syncthing is not vendored in this source tree. If a future Synk build
+Syncthing is not vendored in this source tree. If a future zSynk build
 bundles or links Syncthing (https://github.com/syncthing/syncthing), that
 component remains under the Mozilla Public License 2.0. Modifications to
 Syncthing source files, if any, will be published under MPL-2.0 as required.

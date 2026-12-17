@@ -182,7 +182,7 @@ struct SynkClient {
         self.base = base
         let tokenURL = SynkClient.tokenPath(dataDirectory: dataDirectory)
         guard let raw = try? String(contentsOf: tokenURL, encoding: .utf8) else {
-            throw SynkAPIError(status: 0, message: "no API token at \(tokenURL.path); is Synk running?")
+            throw SynkAPIError(status: 0, message: "no API token at \(tokenURL.path); is zSynk running?")
         }
         token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if token.isEmpty {

@@ -1,6 +1,6 @@
 # Peer protocol (synk/2)
 
-This is how two Synk devices pair and sync a library. The code is in `internal/transport` (framing and TLS), `internal/engine/session.go` (sessions), `internal/pairing` (offers and proofs), and `internal/reconcile` (indexes).
+This is how two zSynk devices pair and sync a library. The code is in `internal/transport` (framing and TLS), `internal/engine/session.go` (sessions), `internal/pairing` (offers and proofs), and `internal/reconcile` (indexes).
 
 synk/2 hasn't shipped, so it can still change under the same name. Once it ships, a change that an older device can't read needs a new ALPN name (see "Versions").
 
@@ -176,7 +176,7 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `kind` | `file` or `package` |
 | `hash` | The SHA-256 of a file's content, or of a package's manifest |
 | `size` | A file's size in bytes, or the sum of a package's parts |
-| `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of Synk are keyed by the device ID alone |
+| `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone |
 | `deleted` | The path was deleted. The entry is a tombstone |
 | `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, or ignored here. Its content fields mean nothing |
 | `parts` | For a package, the hashes of its files, in manifest order |

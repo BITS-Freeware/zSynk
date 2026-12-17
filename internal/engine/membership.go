@@ -82,7 +82,7 @@ func (n *Node) RemoveLibrary(id string) error {
 		return err
 	}
 	n.Log.Info("removed a library; its files and versions are kept", "library", id)
-	n.publish("library", id, "", "info", "removed from Synk; its files and versions are kept")
+	n.publish("library", id, "", "info", "removed from zSynk; its files and versions are kept")
 	return nil
 }
 

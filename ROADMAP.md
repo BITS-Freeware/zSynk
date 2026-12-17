@@ -1,6 +1,6 @@
 # Roadmap
 
-Synk's goal is document sync a non-technical person can set up in a minute and trust with their only copy: Obsidian, Ulysses, iA Writer, and iWork libraries kept the same on every Mac and iOS device they own, with no account and no service of ours in the way.
+zSynk's goal is document sync a non-technical person can set up in a minute and trust with their only copy: Obsidian, Ulysses, iA Writer, and iWork libraries kept the same on every Mac and iOS device they own, with no account and no service of ours in the way.
 
 The phases come from the [October 2026 assessment](docs/ASSESSMENT.md), which has the findings (C1, H5, and so on) each phase refers to. Each phase has a check that says when it's done. Version 0.1.0 is the first release anyone outside the project should run: the end of Phase 4. The code through Phase 6 is complete; the remaining work below is real-device validation and signing, which the maintainer performs.
 
@@ -44,7 +44,7 @@ The daemon bundled in the app and registered as a login item; onboarding (name t
 
 Check per app which iOS integration is possible; a public `mobile` package for gomobile; sync into user-picked folders and/or a File Provider extension; background scheduling; QR pairing with the camera.
 
-**Done when** Mac-to-iPhone sync works for iWork and, if feasible, Obsidian, with the docs honest about background limits. In 0.1.0 the phone is read-only: it holds and shows the libraries, and editing them on the phone, through a writable File Provider, comes later (decision 0011). Code complete 2026-11-17: the gomobile `mobile` package (decisions 0008/0009), libraries via folder picking in the app sandbox (decision 0010), Files → On My iPhone → Synk via `UIFileSharingEnabled`, a read-only File Provider extension (decision 0011), background scheduling (decision 0014), and camera QR pairing. Simulator tests pair and sync both ways (`make ios-test`, a CI step); the done-when's real-device half is the maintainer's validation.
+**Done when** Mac-to-iPhone sync works for iWork and, if feasible, Obsidian, with the docs honest about background limits. In 0.1.0 the phone is read-only: it holds and shows the libraries, and editing them on the phone, through a writable File Provider, comes later (decision 0011). Code complete 2026-11-17: the gomobile `mobile` package (decisions 0008/0009), libraries via folder picking in the app sandbox (decision 0010), Files → On My iPhone → zSynk via `UIFileSharingEnabled`, a read-only File Provider extension (decision 0011), background scheduling (decision 0014), and camera QR pairing. Simulator tests pair and sync both ways (`make ios-test`, a CI step); the done-when's real-device half is the maintainer's validation.
 
 ## Phase 6: Beyond the LAN and Beyond Two Devices (code complete)
 

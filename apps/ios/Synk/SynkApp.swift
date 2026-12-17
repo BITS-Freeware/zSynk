@@ -85,7 +85,7 @@ struct RootView: View {
                     }
                 }
             }
-            .navigationTitle("Synk")
+            .navigationTitle("zSynk")
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
                     Task { await model.refresh() }

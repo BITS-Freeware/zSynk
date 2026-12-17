@@ -1,6 +1,6 @@
-# Contributing to Synk
+# Contributing to zSynk
 
-Thanks for helping. Synk moves other people's documents between their devices, so the bar for a change is that it can't lose or leak them. Read the five safety rules in the [README](README.md#safety-rules-non-negotiable) before you start; a change that breaks one won't be merged, however useful it is.
+Thanks for helping. zSynk moves other people's documents between their devices, so the bar for a change is that it can't lose or leak them. Read the five safety rules in the [README](README.md#safety-rules-non-negotiable) before you start; a change that breaks one won't be merged, however useful it is.
 
 ## Before You Start
 
@@ -39,4 +39,4 @@ The Swift apps in `apps/` are opened in Xcode as [docs/XCODE.md](docs/XCODE.md) 
 
 ## License
 
-Synk is licensed under the [Apache License 2.0](LICENSE). By submitting a contribution, you agree that it's licensed under the same terms, as section 5 of the license says. Only submit work you have the right to license that way.
+zSynk is licensed under the [Apache License 2.0](LICENSE). By submitting a contribution, you agree that it's licensed under the same terms, as section 5 of the license says. Only submit work you have the right to license that way.

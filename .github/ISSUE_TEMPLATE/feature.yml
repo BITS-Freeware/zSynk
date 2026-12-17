@@ -1,5 +1,5 @@
 name: Feature request
-description: An app preset, a workflow, or anything else Synk should do.
+description: An app preset, a workflow, or anything else zSynk should do.
 labels: [enhancement]
 body:
   - type: textarea

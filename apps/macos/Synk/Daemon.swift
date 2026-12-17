@@ -48,7 +48,7 @@ final class Daemon: ObservableObject {
             return client
         }
         guard let exe = bundledExecutable, FileManager.default.isExecutableFile(atPath: exe.path) else {
-            throw SynkAPIError(status: 0, message: "the Synk app doesn't carry the synk daemon; rebuild the app")
+            throw SynkAPIError(status: 0, message: "the zSynk app doesn't carry the synk daemon; rebuild the app")
         }
         try launchDaemon(at: exe)
         // The daemon needs a moment: the first run makes an identity.
@@ -64,7 +64,7 @@ final class Daemon: ObservableObject {
             try await Task.sleep(nanoseconds: 100_000_000 + UInt64(attempt) * 5_000_000)
         }
         up = false
-        throw SynkAPIError(status: 0, message: "the Synk daemon didn't start")
+        throw SynkAPIError(status: 0, message: "the zSynk daemon didn't start")
     }
 
     private func launchDaemon(at exe: URL) throws {

@@ -1,6 +1,6 @@
 # Security Policy
 
-Synk syncs private documents between devices, so we treat security reports as the most urgent kind of bug.
+zSynk syncs private documents between devices, so we treat security reports as the most urgent kind of bug.
 
 ## Reporting a Vulnerability
 
@@ -12,7 +12,7 @@ We'll acknowledge a report within a few days, keep you updated as we fix it, and
 
 ## Supported Versions
 
-Synk hasn't had a release yet. Fixes go to `main`; once releases start, the latest release gets security fixes.
+zSynk hasn't had a release yet. Fixes go to `main`; once releases start, the latest release gets security fixes.
 
 ## Scope
 

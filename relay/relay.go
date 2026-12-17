@@ -602,7 +602,7 @@ func (c *peerConn) Read(p []byte) (int, error) {
 			c.closePeer(code, reason)
 			return 0, io.EOF
 		case opText:
-			c.closePeer(1003, "text frames carry no Synk traffic")
+			c.closePeer(1003, "text frames carry no zSynk traffic")
 			return 0, errors.New("relay: text frame")
 		default:
 			c.closePeer(1003, "unexpected opcode")

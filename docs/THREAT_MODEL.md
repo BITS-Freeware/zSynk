@@ -1,8 +1,8 @@
 # Threat model
 
-Synk assumes the user's documents are more valuable than convenience. The engine is biased toward extra copies, not extra deletes.
+zSynk assumes the user's documents are more valuable than convenience. The engine is biased toward extra copies, not extra deletes.
 
-This document says who can attack a Synk device, what they can try, and what stops them. It follows the code: every claim here is one a test or the code itself backs. Where a limit remains, it says so.
+This document says who can attack a zSynk device, what they can try, and what stops them. It follows the code: every claim here is one a test or the code itself backs. Where a limit remains, it says so.
 
 ## Assets
 
@@ -13,9 +13,9 @@ This document says who can attack a Synk device, what they can try, and what sto
 
 ## Trust boundaries
 
-A Synk device trusts, in decreasing order:
+A zSynk device trusts, in decreasing order:
 
-1. **The user's own account.** Anything running as the user can read the data folder, the API token in it, and the keys. This is the base trust; Synk can't defend against it (see "Other local users").
+1. **The user's own account.** Anything running as the user can read the data folder, the API token in it, and the keys. This is the base trust; zSynk can't defend against it (see "Other local users").
 2. **Paired devices.** After a pairing exchange, a device holds the other's public key and syncs the libraries shared with it.
 3. **The local network.** Unpaired devices on the same network can connect to the peer port but prove nothing, and get refused.
 4. **Everything else**, including the internet: the peer port refuses addresses it doesn't consider local unless `allowInternetPeers` is set, and the API listens on loopback only.
@@ -43,9 +43,9 @@ MacOS accounts other than the user's, and sandboxed apps with network access, ca
 
 - **The API:** the token file is mode 0600 in the user's data folder, and `LoadOrCreateToken` replaces a token file other users could read. Another user knows none of the hosts, codes, or tokens, so every API answer is 401.
 - **The peer port:** connecting is possible, but a session needs a key the daemon has paired with. An unpaired connection gets one pre-authentication message, at most 64 KiB, in 10 seconds, and then a refusal. Concurrent unauthenticated connections are capped (64 in all, 8 per host), so they can't exhaust memory.
-- **The files:** library files and the data folder carry the user's own permissions. What another user can do to them is what macOS already allows, and Synk neither widens nor narrows that.
+- **The files:** library files and the data folder carry the user's own permissions. What another user can do to them is what macOS already allows, and zSynk neither widens nor narrows that.
 
-What remains: malware running **as the user** can do anything Synk can — read the token, read the libraries, run the CLI. Synk doesn't try to contain a compromised user account; no user-level program can.
+What remains: malware running **as the user** can do anything zSynk can — read the token, read the libraries, run the CLI. zSynk doesn't try to contain a compromised user account; no user-level program can.
 
 ### An attacker on the network path
 
@@ -64,7 +64,7 @@ What remains: an attacker on the path can always refuse service (drop or stall c
 
 ### A compromised paired device
 
-A device the user legitimately paired with, whose software later turns hostile, or is stolen. This is the strongest adversary inside Synk's boundary, and the one the October 2026 assessment was most worried about.
+A device the user legitimately paired with, whose software later turns hostile, or is stolen. This is the strongest adversary inside zSynk's boundary, and the one the October 2026 assessment was most worried about.
 
 What stops it:
 
@@ -107,7 +107,7 @@ What remains: the protection is opt-in. Until `synk encrypt` runs, the store is 
 
 - A compromised user account (malware running as the user). See "Other local users".
 - Encrypting the library folders themselves. They are the user's own files, which their apps read and write, so they stay plain files; encryption at rest covers the vault and the blob store only (above).
-- Multi-user sharing. Synk is for one person's machines.
+- Multi-user sharing. zSynk is for one person's machines.
 - Real-time collaborative editing inside a single document.
 - Traffic analysis: sizes and timings of syncs are visible to anything on the path, encrypted or not.
 

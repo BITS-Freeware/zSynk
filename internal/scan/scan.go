@@ -201,7 +201,7 @@ func (s *scanner) visit(abs string, d fs.DirEntry, err error) error {
 	if isDir {
 		switch {
 		case isLiveLibrary(name):
-			s.skip(rel, "app library; Synk never syncs these")
+			s.skip(rel, "app library; zSynk never syncs these")
 			return fs.SkipDir
 		case isDataless(info):
 			s.skip(rel, "not downloaded")
