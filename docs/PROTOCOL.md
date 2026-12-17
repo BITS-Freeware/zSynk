@@ -125,7 +125,10 @@ same pair never share a room.
 
 The room name is a rendezvous label, not an authentication factor:
 knowing it lets someone occupy a slot in the room, and the pinned TLS
-handshake still decides who the peers are.
+handshake still decides who the peers are. The device that answers in a
+room serves only the paired device whose room it is: a `pair-join` there
+is refused, since an offer is taken only on a direct connection, and so
+is a `hello` from any other device.
 
 ## Sync sessions
 
