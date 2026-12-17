@@ -126,92 +126,14 @@ func TestConfigLibraryIgnore(t *testing.T) {
 	}
 }
 
-func TestGetLogin(t *testing.T) {
+// The daemon has no login item to manage: the Mac app registers itself
+// with the system (the audit's A6).
+func TestTheDaemonLeavesLoginItemsToTheApp(t *testing.T) {
 	s := newServer(t, "Mac")
-	req := request(s, http.MethodGet, "/v1/login", "")
-	w := serve(s, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("getLogin: got %d; body: %s", w.Code, w.Body.String())
-	}
-	var resp map[string]bool
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if _, ok := resp["enabled"]; !ok {
-		t.Errorf("missing 'enabled' key in %v", resp)
-	}
-}
-
-func TestEnableLogin(t *testing.T) {
-	s := newServer(t, "Mac")
-	req := request(s, http.MethodPost, "/v1/login", `{}`)
-	w := serve(s, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("enableLogin: got %d; body: %s", w.Code, w.Body.String())
-	}
-	var resp map[string]bool
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !resp["enabled"] {
-		t.Error("expected enabled=true")
-	}
-}
-
-func TestDisableLogin(t *testing.T) {
-	s := newServer(t, "Mac")
-	req := request(s, http.MethodDelete, "/v1/login", "")
-	w := serve(s, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("disableLogin: got %d; body: %s", w.Code, w.Body.String())
-	}
-	var resp map[string]bool
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if resp["enabled"] {
-		t.Error("expected enabled=false")
-	}
-}
-
-// A body on DELETE /v1/login is read like any other: an empty object is
-// fine, and a field the endpoint doesn't take is an error (the audit's S5).
-func TestDisableLoginReadsItsBody(t *testing.T) {
-	s := newServer(t, "Mac")
-	if w := serve(s, request(s, http.MethodDelete, "/v1/login", `{}`)); w.Code != http.StatusOK {
-		t.Fatalf("empty object: %d %s, want 200", w.Code, w.Body.String())
-	}
-	if w := serve(s, request(s, http.MethodDelete, "/v1/login", `{"enabled":true}`)); w.Code != http.StatusBadRequest {
-		t.Fatalf("unknown field: %d %s, want 400", w.Code, w.Body.String())
-	}
-}
-
-func TestLoginEndpointsNeedToken(t *testing.T) {
-	s := newServer(t, "Mac")
-
-	// GET /v1/login without auth → 401
-	req := httptest.NewRequest(http.MethodGet, base+"/v1/login", nil)
-	req.RemoteAddr = "127.0.0.1:50000"
-	w := serve(s, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("getLogin no auth: got %d, want 401", w.Code)
-	}
-
-	// POST /v1/login without auth → 401
-	req = httptest.NewRequest(http.MethodPost, base+"/v1/login", strings.NewReader(`{}`))
-	req.RemoteAddr = "127.0.0.1:50000"
-	req.Header.Set("Content-Type", "application/json")
-	w = serve(s, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("enableLogin no auth: got %d, want 401", w.Code)
-	}
-
-	// DELETE /v1/login without auth → 401
-	req = httptest.NewRequest(http.MethodDelete, base+"/v1/login", nil)
-	req.RemoteAddr = "127.0.0.1:50000"
-	w = serve(s, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("disableLogin no auth: got %d, want 401", w.Code)
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		if w := serve(s, request(s, method, "/v1/login", "")); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /v1/login: %d %s", method, w.Code, w.Body.String())
+		}
 	}
 }
 
@@ -223,15 +145,5 @@ func TestNameEndpointNeedsToken(t *testing.T) {
 	w := serve(s, req)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("setName no auth: got %d, want 401", w.Code)
-	}
-}
-
-func TestGetLoginBody(t *testing.T) {
-	s := newServer(t, "Mac")
-	req := request(s, http.MethodGet, "/v1/login", "")
-	w := serve(s, req)
-	body := w.Body.Bytes()
-	if !strings.Contains(string(body), `"enabled"`) {
-		t.Errorf("getLogin body missing 'enabled' key: %s", body)
 	}
 }
