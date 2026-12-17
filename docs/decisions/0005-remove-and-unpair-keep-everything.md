@@ -25,7 +25,10 @@ Neither command deletes anything:
 - `unpair --device ID` forgets a paired device: every library stops
   sharing with it, its address book entry goes, and its connections are
   refused on both directions. Files synced before the unpair stay where
-  they are on both devices, and the vault keeps its versions.
+  they are on both devices, and the vault keeps its versions. (Amended by
+  [decision 0020](0020-sharing-with-every-device-is-explicit.md): a
+  library that synced with that device alone syncs with no device
+  afterwards. It used to sync with every paired device instead.)
 
 A paused library is likewise untouched: peers are refused while it is
 paused, and everything that changed while it was paused syncs at the
@@ -41,7 +44,9 @@ the daemon, because what happened is also in `synk.log` and status.
 - Removing a library doesn't reclaim the disk its blobs and versions
   hold. They are freed by the same garbage collection as any
   unreferenced content, after the grace period, except the vault's
-  retained versions, which stay until their own retention prunes them.
+  retained versions, which stay until their own retention prunes them,
+  and each file's last copy, which stays until the user clears it
+  ([decision 0021](0021-the-vault-keeps-last-copies-and-holds-incoming-mass-deletes.md)).
 - One-sided unpair leaves the other device still trusting this one; its
   sessions are refused here, which is visible in its status and events.
   Pairing again after an unpair is a normal pairing with a fresh offer.

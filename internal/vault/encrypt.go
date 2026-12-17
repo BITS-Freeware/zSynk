@@ -1,6 +1,6 @@
 // At-rest encryption for the vault: turn it on and off, and answer
 // readers in the clear without leaving plaintext behind. See
-// docs/decisions/0016-vault-at-rest-encryption-is-per-file-aead.md.
+// docs/decisions/0016-vault-and-blob-stores-are-encrypted-at-rest.md.
 package vault
 
 import (

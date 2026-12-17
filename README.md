@@ -18,7 +18,7 @@ Synk is the product in the middle: Syncthing-grade caution, none of the control 
 - **Package-safe.** `.pages`, `.key`, `.numbers`, `.textbundle`, `.scriv` are copied as one unit. Interior files are never applied independently.
 - **Paranoid.** Version vectors, not clocks. Every overwrite is snapshotted. Concurrent edits keep **both** versions. Concurrent deletes lose to edits. iCloud placeholders are never treated as deletes. Bytes that do not match their hash go to quarantine.
 - **Paired, not public.** Devices trust each other only after a code/QR exchange. There is no required account.
-- **Honest about iOS.** The companion app syncs while it is open (and during the background time iOS actually grants). Open a library from Files → Synk. A Mac on the same pair is the usual always-on peer.
+- **Honest about iOS.** The companion app syncs while it is open (and during the background time iOS actually grants). On the phone a library is read-only for now: open it from Files → Synk to read it, but edits made on the phone don't sync back ([decision 0011](docs/decisions/0011-file-provider-is-a-read-only-view.md)). A Mac on the same pair is the usual always-on peer.
 
 ## License note (Syncthing)
 

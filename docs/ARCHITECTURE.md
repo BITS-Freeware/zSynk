@@ -39,7 +39,7 @@ A `.pages` / `.key` / `.numbers` / `.textbundle` / `.scriv` directory is hashed 
 
 ## Pairing
 
-Each device has an Ed25519 identity. The device ID is a Crockford-base32 fingerprint of the public key. Pairing exchanges names and public keys after a short code plus a high-entropy token (the QR carries the token; typing the code alone is not enough on a hostile LAN). `synk pair-offer` writes the offer to `$SYNK_DIR/pairing.json` so a separately running `synk serve` can accept the join. Peer frames (hello, index, pair-join) are signed with the device key and carry a timestamp; unsigned or skewed frames are rejected.
+Each device has an Ed25519 identity. The device ID is a Crockford-base32 fingerprint of the public key. Pairing exchanges names and public keys after a short code plus a high-entropy token (the QR carries the token; typing the code alone is not enough on a hostile LAN). `synk pair-offer` arms an offer for an hour, through the daemon's API while one runs, or in `$SYNK_DIR/pairing.json` for the next `synk serve` to accept. Every connection is TLS 1.3 with each device's whole public key pinned by the other, so everything in a session comes from the paired device; frames carry no signatures of their own ([PROTOCOL.md](PROTOCOL.md)).
 
 The joiner advertises its listen *port*; the acceptor stores `remoteIP:listenPort`, not the ephemeral TCP source port.
 

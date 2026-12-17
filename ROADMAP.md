@@ -44,7 +44,7 @@ The daemon bundled in the app and registered as a login item; onboarding (name t
 
 Check per app which iOS integration is possible; a public `mobile` package for gomobile; sync into user-picked folders and/or a File Provider extension; background scheduling; QR pairing with the camera.
 
-**Done when** iPhone-to-Mac sync works for iWork and, if feasible, Obsidian, with the docs honest about background limits. Code complete 2026-11-17: the gomobile `mobile` package (decisions 0008/0009), libraries via folder picking in the app sandbox (decision 0010), Files → On My iPhone → Synk via `UIFileSharingEnabled`, a read-only File Provider extension (decision 0011), background scheduling (decision 0014), and camera QR pairing. Simulator tests pair and sync both ways (`make ios-test`, a CI step); the done-when's real-device half is the maintainer's validation.
+**Done when** Mac-to-iPhone sync works for iWork and, if feasible, Obsidian, with the docs honest about background limits. In 0.1.0 the phone is read-only: it holds and shows the libraries, and editing them on the phone, through a writable File Provider, comes later (decision 0011). Code complete 2026-11-17: the gomobile `mobile` package (decisions 0008/0009), libraries via folder picking in the app sandbox (decision 0010), Files → On My iPhone → Synk via `UIFileSharingEnabled`, a read-only File Provider extension (decision 0011), background scheduling (decision 0014), and camera QR pairing. Simulator tests pair and sync both ways (`make ios-test`, a CI step); the done-when's real-device half is the maintainer's validation.
 
 ## Phase 6: Beyond the LAN and Beyond Two Devices (code complete)
 
