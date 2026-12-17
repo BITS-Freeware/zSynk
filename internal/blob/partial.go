@@ -22,6 +22,10 @@ var ErrBusy = errors.New("blob: another transfer is staging this content")
 // from there. Staged content becomes a real blob only when Finish has
 // verified that all of it hashes to that name.
 
+// resumeOpened runs between opening staged content and locking it; tests
+// use it to finish another transfer in that moment.
+var resumeOpened = func() {}
+
 func (s *Store) partialDir() string { return filepath.Join(s.Root, "partial") }
 
 func (s *Store) partialPath(hash string) (string, error) {
@@ -62,6 +66,7 @@ func (s *Store) Resume(hash string) (*Partial, error) {
 	if err != nil {
 		return nil, err
 	}
+	resumeOpened()
 	if err := lockExclusive(f); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("%w: %s", ErrBusy, hash)
@@ -71,6 +76,15 @@ func (s *Store) Resume(hash string) (*Partial, error) {
 		_ = unlockExclusive(f)
 		_ = f.Close()
 		return nil, err
+	}
+	// Between the open and the lock, the transfer that held the lock may
+	// have finished, moving this very file into the store, or discarded
+	// it. Then the lock is on a file that isn't staged content any more,
+	// and appending to it would break a stored blob.
+	if at, err := os.Stat(p); err != nil || !os.SameFile(at, st) {
+		_ = unlockExclusive(f)
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: %s", ErrBusy, hash)
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, io.LimitReader(f, st.Size())); err != nil {
