@@ -33,6 +33,10 @@ type Synk struct {
 	ln     net.Listener
 }
 
+// peerAddr is where Open serves peers: every interface, on a port the
+// system picks. Tests on a machine with no local network use loopback.
+var peerAddr = "0.0.0.0:0"
+
 // Open opens (or creates) the node in dataDir, starts serving peer
 // connections on an ephemeral port, and starts the watch-and-sync loop.
 // The pairing link and Status carry the actual port, so callers never
@@ -42,7 +46,7 @@ func Open(dataDir, deviceName string) (*Synk, error) {
 	if err != nil {
 		return nil, err
 	}
-	ln, err := n.ServePeers("0.0.0.0:0")
+	ln, err := n.ServePeers(peerAddr)
 	if err != nil {
 		_ = n.Close()
 		return nil, fmt.Errorf("mobile: serving peers: %w", err)
