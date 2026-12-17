@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"sort"
@@ -194,35 +195,65 @@ func ordered(ops []reconcile.Op) []reconcile.Op {
 	return out
 }
 
+// diskAvailable and sameVolume measure the disks; tests replace them.
+var (
+	diskAvailable = atomicfile.DiskAvailable
+	sameVolume    = atomicfile.SameVolume
+)
+
 func (e *Env) checkSpace(ops []reconcile.Op, idx *reconcile.Index) error {
 	var incoming, snapshots uint64
 	for _, op := range ops {
 		if op.Kind == reconcile.OpSet || op.Kind == reconcile.OpConflict {
-			incoming += uint64(op.Size) + uint64(op.ConflictSize)
+			incoming = addSize(addSize(incoming, sizeOf(op.Size)), sizeOf(op.ConflictSize))
 		}
 		if op.Kind != reconcile.OpMergeVector {
 			if cur, ok := idx.Entries[op.Path]; ok && !cur.Deleted {
-				snapshots += uint64(cur.Size)
+				snapshots = addSize(snapshots, sizeOf(cur.Size))
 			}
 		}
 	}
-	free, err := atomicfile.DiskAvailable(e.Root)
+	// When a disk's free space can't be read, nothing is written: a
+	// change that might fill the disk waits for the next sync.
+	free, err := diskAvailable(e.Root)
 	if err != nil {
-		return nil
+		return fmt.Errorf("apply: the free space in the library can't be read: %w", err)
 	}
-	if atomicfile.SameVolume(e.Root, e.Vault.Root) {
-		if need := incoming + snapshots + MinFree; free < need {
-			return fmt.Errorf("apply: not enough free space (have %d, need %d for new content and snapshots, plus %d reserve)", free, incoming+snapshots, MinFree)
+	if sameVolume(e.Root, e.Vault.Root) {
+		if need := addSize(addSize(incoming, snapshots), MinFree); free < need {
+			return fmt.Errorf("apply: not enough free space (have %d, need %d for new content and snapshots, plus %d reserve)", free, addSize(incoming, snapshots), MinFree)
 		}
 		return nil
 	}
-	if free < incoming+MinFree {
+	if free < addSize(incoming, MinFree) {
 		return fmt.Errorf("apply: not enough free space in the library (have %d, need %d plus %d reserve)", free, incoming, MinFree)
 	}
-	if vfree, err := atomicfile.DiskAvailable(e.Vault.Root); err == nil && vfree < snapshots+MinFree {
+	vfree, err := diskAvailable(e.Vault.Root)
+	if err != nil {
+		return fmt.Errorf("apply: the free space for vault snapshots can't be read: %w", err)
+	}
+	if vfree < addSize(snapshots, MinFree) {
 		return fmt.Errorf("apply: not enough free space for vault snapshots (have %d, need %d plus %d reserve)", vfree, snapshots, MinFree)
 	}
 	return nil
+}
+
+// addSize adds b bytes to a, stopping at the largest uint64 rather than
+// wrapping around to a small total that would fit.
+func addSize(a, b uint64) uint64 {
+	if sum := a + b; sum >= a {
+		return sum
+	}
+	return math.MaxUint64
+}
+
+// sizeOf is an index entry's size in bytes. A negative size, which no
+// index holds, counts as the most there is.
+func sizeOf(n int64) uint64 {
+	if n < 0 {
+		return math.MaxUint64
+	}
+	return uint64(n)
 }
 
 func (e *Env) applyOne(op reconcile.Op, idx *reconcile.Index) error {
