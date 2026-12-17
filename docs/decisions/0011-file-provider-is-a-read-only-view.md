@@ -62,9 +62,14 @@ behavior keeps working.
   second). iOS does not guarantee background execution, so the view is
   freshest while the app is open or has just been; the docs say so.
 - Materialization is a copy from the shared container: when the system
-  asks for a file, the extension hands it the real file's URL (the
-  container is readable by both processes), so no data is duplicated
-  at rest.
+  asks for a file, the extension copies it into the domain's temporary
+  folder and hands over the copy, which on APFS is a clone and takes no
+  space until one side changes. (Amended 2026-12-17: the extension
+  first handed over the real file's URL, but the system takes complete
+  control of the file it's given and may move or delete it, which the
+  engine would scan as a delete and send to every paired device. Each
+  item now also carries a version, from its size and modification time,
+  so Files sees that a file it fetched has changed.)
 - The extension's sync anchor is a fixed token (`synk-v1`): the app
   publishes the full change set each time, so the anchor only needs to
   say "the view is consistent as of now".

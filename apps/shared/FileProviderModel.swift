@@ -180,6 +180,43 @@ enum FileProviderModel {
         return makeItem(at: url, parentID: parentID(of: id))
     }
 
+    // MARK: Contents
+
+    /// The file the extension hands the system for item `id`, with the
+    /// item as of that file; nil when the id names no file.
+    ///
+    /// The system takes complete control of the file `fetchContents`
+    /// returns: it may move or delete it. So the file is a copy in
+    /// `directory`, the domain's temporary folder, and never the
+    /// library's own file, which the engine would otherwise scan as
+    /// deleted and then delete on every paired device. On APFS the copy
+    /// is a clone, which takes no space until one side changes.
+    static func contentsForSystem(id: String, root: URL, directory: URL) throws -> (url: URL, item: Item)? {
+        guard let item = liveItem(forID: id, root: root), !item.isDirectory else { return nil }
+        let copy = directory.appendingPathComponent(UUID().uuidString, isDirectory: false)
+        try FileManager.default.copyItem(at: url(forID: id, root: root), to: copy)
+        do {
+            // Describe the bytes handed over, which may be newer than the
+            // ones liveItem saw.
+            let values = try copy.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            var handed = item
+            handed.size = Int64(values.fileSize ?? 0)
+            handed.modified = values.contentModificationDate ?? item.modified
+            return (copy, handed)
+        } catch {
+            try? FileManager.default.removeItem(at: copy)
+            throw error
+        }
+    }
+
+    /// The versions the system compares to tell whether what it holds of
+    /// an item is current. A file's content is taken to change whenever
+    /// its size or modification time does, the same test `diff` uses.
+    static func version(of item: Item) -> (content: Data, metadata: Data) {
+        let stamp = "\(item.size):\(item.modified.timeIntervalSince1970.bitPattern)"
+        return (Data(stamp.utf8), Data((item.name + "/" + stamp).utf8))
+    }
+
     /// What changed between two snapshots, by item id. A rename shows up
     /// as a remove plus an insert (v1).
     struct Diff {
@@ -274,6 +311,8 @@ enum FileProviderModel {
             "Synk libraries are managed by the Synk app and can't be changed from Files."
         static let deletionRejected =
             "Synk libraries are managed by the Synk app and can't be removed from Files."
+        static let handover =
+            "Synk couldn't prepare this file for Files. Try again in a moment."
         static let notRegistered =
             "Synk's location in Files isn't set up yet. Open the Synk app to set it up."
     }
@@ -302,6 +341,13 @@ enum FileProviderModel {
                 userInfo: [NSLocalizedDescriptionKey: Messages.readOnly])
     }
 
+    /// fetchContents couldn't make the copy it hands the system. The
+    /// library's own file is never handed over instead.
+    static func handoverError() -> NSError {
+        NSError(domain: NSFileProviderErrorDomain, code: FPErrorCode.cannotSynchronize,
+                userInfo: [NSLocalizedDescriptionKey: Messages.handover])
+    }
+
     static func deletionRejectedError() -> NSError {
         NSError(domain: NSFileProviderErrorDomain, code: FPErrorCode.deletionRejected,
                 userInfo: [NSLocalizedDescriptionKey: Messages.deletionRejected])
@@ -310,8 +356,8 @@ enum FileProviderModel {
 
 /// The NSFileProviderItem adapter. Directories are flagged with
 /// `contentType == .folder`; the system materializes file contents
-/// through the extension's `fetchContents`, which reads the real file
-/// from the app group container.
+/// through the extension's `fetchContents`, which hands it a copy of
+/// the file in the app group container (`contentsForSystem`).
 final class SynkFileProviderItem: NSObject, NSFileProviderItem {
     let itemIdentifier: NSFileProviderItemIdentifier
     let parentItemIdentifier: NSFileProviderItemIdentifier
@@ -319,6 +365,9 @@ final class SynkFileProviderItem: NSObject, NSFileProviderItem {
     let contentType: UTType
     let contentModificationDate: Date?
     let documentSize: NSNumber?
+    /// Without a version, the system can't tell that a file it already
+    /// fetched changed, and Files keeps showing the old content.
+    let itemVersion: NSFileProviderItemVersion
 
     /// The domain is a read-only view of the engine's libraries: the
     /// system may read file contents but never write them.
@@ -337,5 +386,7 @@ final class SynkFileProviderItem: NSObject, NSFileProviderItem {
         }
         contentModificationDate = item.modified
         documentSize = NSNumber(value: item.isDirectory ? 0 : item.size)
+        let version = FileProviderModel.version(of: item)
+        itemVersion = NSFileProviderItemVersion(contentVersion: version.content, metadataVersion: version.metadata)
     }
 }
