@@ -90,7 +90,7 @@ What stops it, in `relay/` and `internal/engine` ([decisions 0012](decisions/001
 - **It is never a peer.** A device dials the relay only after every direct address has failed, and never records the relay as a peer's address (`TestSyncFallsBackToRelay`).
 - **One room per library.** The room name folds in the library's ID, so two libraries of one pair never share a room (`TestTwoLibrariesOfAPairUseSeparateRooms`).
 
-What remains: the relay sees room names, which pairs are active and when, and the sizes and timing of their traffic, and the Worker's request logs keep the room names. A room name derives from the two devices' public keys, so anyone holding both keys can compute it and take a slot, and a hostile relay can refuse or stall any rendezvous. `synk-relay` sets no timeouts and no limits on rooms or connections yet, so someone on the internet can tie it up: relayed sync stops, and nothing is exposed.
+What remains: the relay sees room names, which pairs are active and when, and the sizes and timing of their traffic, and the Worker's request logs keep the room names. A room name derives from the two devices' public keys, so anyone holding both keys can compute it and take a slot, and a hostile relay can refuse or stall any rendezvous. `synk-relay` limits what one client can hold: a request has 10 seconds to send its headers, a room closes after 5 minutes with no traffic either way, and it holds at most 1,024 rooms at once (`-max-rooms` and `-idle` change the last two). Someone on the internet can still fill the rooms: relayed sync stops until theirs close, and nothing is exposed.
 
 ### A stolen device or disk image
 

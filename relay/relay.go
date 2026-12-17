@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,6 +52,20 @@ var (
 // A splice with one end missing is useless.
 const RoomWait = 30 * time.Second
 
+// The relay's default limits. Anyone who can reach a relay can open rooms,
+// so it bounds how many it holds, how long a request may take to arrive,
+// and how long a room may sit idle.
+const (
+	// DefaultMaxRooms is how many rooms a relay holds at once.
+	DefaultMaxRooms = 1024
+	// DefaultHeaderTimeout is how long a request has to send its headers.
+	DefaultHeaderTimeout = 10 * time.Second
+	// DefaultIdle is how long a peer may send nothing, or take to accept
+	// what is sent to it, before its room closes. A zSynk session sends
+	// continuously, and starts again at the next sync if it's cut.
+	DefaultIdle = 5 * time.Minute
+)
+
 // Server is a relay server. It accepts WebSocket connections at
 // /v1/rooms/<room> where room is 64 lowercase hex characters, splices the
 // two peers of each room, and closes a room when either peer leaves.
@@ -61,6 +76,16 @@ type Server struct {
 	// Wait is how long a room holds a lone first peer before closing it.
 	// Zero or negative uses the default (RoomWait).
 	Wait time.Duration
+	// MaxRooms is how many rooms the relay holds at once; a request for a
+	// new room past it is refused with 503. Zero or negative uses
+	// DefaultMaxRooms.
+	MaxRooms int
+	// HeaderTimeout is how long a request has to send its headers. Zero or
+	// negative uses DefaultHeaderTimeout.
+	HeaderTimeout time.Duration
+	// Idle is how long a spliced peer may send nothing, or take to accept
+	// a frame, before the room closes. Zero or negative uses DefaultIdle.
+	Idle time.Duration
 }
 
 // NewServer returns a ready relay server.
@@ -79,6 +104,23 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
+// HTTPServer returns the http.Server the relay serves with: its handler,
+// with a limit on how long a request may take to send its headers and on
+// how large they may be. A spliced connection is hijacked, so these limits
+// end where the room's own begin.
+func (s *Server) HTTPServer() *http.Server {
+	timeout := s.HeaderTimeout
+	if timeout <= 0 {
+		timeout = DefaultHeaderTimeout
+	}
+	return &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: timeout,
+		IdleTimeout:       timeout,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
 // ListenAndServe serves plain HTTP on addr until the listener fails.
 func (s *Server) ListenAndServe(addr string) error {
 	ln, err := net.Listen("tcp", addr)
@@ -87,13 +129,29 @@ func (s *Server) ListenAndServe(addr string) error {
 	}
 	defer ln.Close()
 	log.Printf("relay: listening on %s", addr)
-	return http.Serve(ln, s.Handler())
+	return s.HTTPServer().Serve(ln)
 }
 
 // ListenAndServeTLS serves HTTPS on addr with the given certificate.
 func (s *Server) ListenAndServeTLS(addr, certFile, keyFile string) error {
 	log.Printf("relay: listening on %s (TLS)", addr)
-	return http.ListenAndServeTLS(addr, certFile, keyFile, s.Handler())
+	hs := s.HTTPServer()
+	hs.Addr = addr
+	return hs.ListenAndServeTLS(certFile, keyFile)
+}
+
+func (s *Server) maxRooms() int {
+	if s.MaxRooms <= 0 {
+		return DefaultMaxRooms
+	}
+	return s.MaxRooms
+}
+
+func (s *Server) idle() time.Duration {
+	if s.Idle <= 0 {
+		return DefaultIdle
+	}
+	return s.Idle
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +183,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	rm := s.rooms[roomName]
 	if rm == nil || rm.isClosed() {
+		if rm == nil && len(s.rooms) >= s.maxRooms() {
+			s.mu.Unlock()
+			http.Error(w, "the relay is full; try again later", http.StatusServiceUnavailable)
+			return
+		}
 		// A room that's closing leaves the table on its own; the next
 		// session through the same name gets a room of its own.
 		rm = newRoom(s, roomName)
@@ -150,7 +213,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c := &peerConn{conn: raw, r: bufrw.Reader, w: bufrw.Writer, server: true}
+	c := &peerConn{conn: raw, r: bufrw.Reader, w: bufrw.Writer, server: true, idle: s.idle(), active: &rm.active}
 	rm.servePeer(slot, c)
 }
 
@@ -176,6 +239,11 @@ type room struct {
 	closed  bool
 	dead    chan struct{} // closed when the room tears down
 	timer   *time.Timer
+
+	// active is when either peer last sent a frame, in Unix nanoseconds.
+	// The idle limit counts the room: a sync streams one way for a long
+	// time while the other peer sends nothing.
+	active atomic.Int64
 }
 
 func newRoom(srv *Server, name string) *room {
@@ -186,6 +254,7 @@ func newRoom(srv *Server, name string) *room {
 		spliced: make(chan struct{}),
 		ready:   [2]chan struct{}{make(chan struct{}), make(chan struct{})},
 	}
+	rm.active.Store(time.Now().UnixNano())
 	wait := srv.Wait
 	if wait <= 0 {
 		wait = RoomWait
@@ -554,6 +623,11 @@ type peerConn struct {
 	r      io.Reader
 	w      io.Writer
 	server bool
+	// idle, when set, bounds waiting: the connection is cut when its room
+	// has carried no frame for that long, or when the peer takes that long
+	// to accept one. active is the room's last frame.
+	idle   time.Duration
+	active *atomic.Int64
 
 	mu          sync.Mutex
 	closed      bool
@@ -570,6 +644,10 @@ func (c *peerConn) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	for len(c.pending) == 0 {
+		if err := c.awaitFrame(); err != nil {
+			c.shutdown()
+			return 0, err
+		}
 		f, err := readFrame(c.r, c.server)
 		if err != nil {
 			switch {
@@ -581,6 +659,9 @@ func (c *peerConn) Read(p []byte) (int, error) {
 				c.shutdown()
 			}
 			return 0, err
+		}
+		if c.active != nil {
+			c.active.Store(time.Now().UnixNano())
 		}
 		switch f.opcode {
 		case opBinary:
@@ -621,6 +702,7 @@ func (c *peerConn) Write(p []byte) (int, error) {
 	if c.closed {
 		return 0, errors.New("relay: connection closed")
 	}
+	c.writeDeadlineLocked()
 	if err := writeFrame(c.w, opBinary, p, !c.server); err != nil {
 		return 0, err
 	}
@@ -638,6 +720,7 @@ func (c *peerConn) writeControl(opcode int, payload []byte) error {
 	if c.closed {
 		return errors.New("relay: connection closed")
 	}
+	c.writeDeadlineLocked()
 	if err := writeFrame(c.w, opcode, payload, !c.server); err != nil {
 		return err
 	}
@@ -657,12 +740,46 @@ func (c *peerConn) closePeer(code int, reason string) {
 	c.closed = true
 	c.closeCode = code
 	c.closeReason = reason
+	c.writeDeadlineLocked()
 	_ = writeFrame(c.w, opClose, closePayload(code, reason), !c.server)
 	if bw, ok := c.w.(*bufio.Writer); ok {
 		_ = bw.Flush()
 	}
 	c.mu.Unlock()
 	_ = c.conn.Close()
+}
+
+// awaitFrame waits for the next frame to start arriving, for as long as the
+// room carries frames either way, and gives the frame idle to arrive in
+// full. Without an idle limit it returns at once.
+func (c *peerConn) awaitFrame() error {
+	br, ok := c.r.(*bufio.Reader)
+	if c.idle <= 0 || !ok {
+		return nil
+	}
+	for {
+		_ = c.conn.SetReadDeadline(time.Now().Add(c.idle))
+		_, err := br.Peek(1)
+		if err == nil {
+			return nil
+		}
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			return err
+		}
+		if c.active == nil || time.Since(time.Unix(0, c.active.Load())) >= c.idle {
+			return err
+		}
+	}
+}
+
+// writeDeadlineLocked bounds the next write by idle, when it's set, so a
+// peer that stops reading can't hold the other end's forwarding for ever.
+// Callers hold c.mu.
+func (c *peerConn) writeDeadlineLocked() {
+	if c.idle > 0 {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(c.idle))
+	}
 }
 
 // shutdown closes without a close frame (after an error or EOF).
