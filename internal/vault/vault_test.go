@@ -346,6 +346,44 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// A package's copy keeps its empty folders and the links inside it, and
+// reading the copy back gives them, sealed or not: a restore that lost
+// them would put back a different package.
+func TestSnapshotTreeKeepsEmptyFoldersAndLinks(t *testing.T) {
+	for _, encrypted := range []bool{false, true} {
+		v, err := Open(t.TempDir(), nil)
+		must(t, err)
+		if encrypted {
+			must(t, v.EnableEncryption("correct horse"))
+		}
+		pkg := filepath.Join(t.TempDir(), "Novel.scriv")
+		must(t, os.MkdirAll(filepath.Join(pkg, "Files", "Data"), 0o700))
+		must(t, os.MkdirAll(filepath.Join(pkg, "Snapshots"), 0o700))
+		must(t, os.WriteFile(filepath.Join(pkg, "Files", "Data", "chapter.rtf"), []byte("chapter"), 0o600))
+		must(t, os.Symlink("Files/Data", filepath.Join(pkg, "Current")))
+		_, err = v.SnapshotTree("lib", "Novel.scriv", os.DirFS(pkg), "h", "test")
+		must(t, err)
+		vs, err := v.Versions("lib", "Novel.scriv")
+		must(t, err)
+		if len(vs) != 1 {
+			t.Fatalf("versions %+v", vs)
+		}
+		must(t, v.Read("lib", "Novel.scriv", vs[0].ID, func(_ Version, content string) error {
+			if st, err := os.Lstat(filepath.Join(content, "Snapshots")); err != nil || !st.IsDir() {
+				t.Errorf("encrypted %v: Snapshots isn't a folder: %v", encrypted, err)
+			}
+			if target, err := os.Readlink(filepath.Join(content, "Current")); err != nil || target != "Files/Data" {
+				t.Errorf("encrypted %v: Current links to %q (%v)", encrypted, target, err)
+			}
+			got, err := os.ReadFile(filepath.Join(content, "Files", "Data", "chapter.rtf"))
+			if err != nil || string(got) != "chapter" {
+				t.Errorf("encrypted %v: chapter.rtf holds %q (%v)", encrypted, got, err)
+			}
+			return nil
+		}))
+	}
+}
+
 func TestSnapshotTreeSkipsSymlinks(t *testing.T) {
 	v, err := Open(t.TempDir(), nil)
 	if err != nil {

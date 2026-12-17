@@ -1,11 +1,14 @@
 package packages
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/BITS-Freeware/zSynk/internal/blob"
+	"github.com/BITS-Freeware/zSynk/internal/ignore"
 )
 
 func TestPackageManifestStable(t *testing.T) {
@@ -98,6 +101,17 @@ func TestMaterializeRejectsUnsafeManifests(t *testing.T) {
 		"unsorted":   {Kind: KindPackage, Files: []FilePart{part("b"), part("a")}},
 		"bad hash":   {Kind: KindPackage, Files: []FilePart{{RelPath: "a", Hash: "../../x", Size: 1}}},
 		"wrong kind": {Kind: KindFile, Files: []FilePart{part("a")}},
+		"link out":   {Kind: KindPackage, Links: []Link{{RelPath: "a", Target: "../planted"}}},
+		"link home":  {Kind: KindPackage, Links: []Link{{RelPath: "a", Target: dir}}},
+		"link to .":  {Kind: KindPackage, Links: []Link{{RelPath: "a", Target: "."}}},
+		"through a link": {Kind: KindPackage, Files: []FilePart{part("cur/planted")},
+			Links: []Link{{RelPath: "cur", Target: "Data"}}},
+		"inside an empty folder": {Kind: KindPackage, Files: []FilePart{part("d/x")}, Dirs: []string{"d"}},
+		"file and link":          {Kind: KindPackage, Files: []FilePart{part("a")}, Links: []Link{{RelPath: "a", Target: "b"}}},
+		"file and folder":        {Kind: KindPackage, Files: []FilePart{part("a")}, Dirs: []string{"a"}},
+		"unsorted folders":       {Kind: KindPackage, Dirs: []string{"b", "a"}},
+		"unsorted links":         {Kind: KindPackage, Links: []Link{{RelPath: "b", Target: "x"}, {RelPath: "a", Target: "x"}}},
+		"folder out":             {Kind: KindPackage, Dirs: []string{"../planted"}},
 	}
 	for name, m := range cases {
 		out := filepath.Join(dir, "pkgs", name, "out.textbundle")
@@ -128,23 +142,24 @@ func TestMaterializeRejectsWrongSize(t *testing.T) {
 	}
 }
 
-func TestBuildManifestSkipsSpecialFiles(t *testing.T) {
-	pkg := filepath.Join(t.TempDir(), "Doc.pages")
-	if err := os.MkdirAll(pkg, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(pkg, "Index.zip"), []byte("i"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("/etc/passwd", filepath.Join(pkg, "link")); err != nil {
-		t.Fatal(err)
-	}
-	m, _, err := BuildManifest(pkg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(m.Files) != 1 || m.Files[0].RelPath != "Index.zip" {
-		t.Fatalf("%+v", m.Files)
+// A link that leads out of a package is never followed. It used to be
+// dropped, which tore the package; now the package isn't captured, and
+// the scan reports why.
+func TestBuildManifestRefusesLinksOutOfThePackage(t *testing.T) {
+	for _, target := range []string{"/etc/passwd", "../outside", "Data/../../outside", "./Data", "Data//img.png"} {
+		pkg := filepath.Join(t.TempDir(), "Doc.pages")
+		if err := os.MkdirAll(pkg, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkg, "Index.zip"), []byte("i"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(pkg, "link")); err != nil {
+			t.Fatal(err)
+		}
+		if m, _, err := BuildManifest(pkg, nil); !errors.Is(err, ErrLinkTarget) {
+			t.Errorf("a link to %q: manifest %+v, %v; want ErrLinkTarget", target, m, err)
+		}
 	}
 }
 
@@ -168,4 +183,90 @@ func mustCanon(t *testing.T, m *Manifest) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// A package keeps its empty folders and its links: the manifest lists
+// them, materializing makes them, and the copy's manifest is the same.
+// A folder holding only what's ignored counts as empty.
+func TestManifestKeepsEmptyFoldersAndLinks(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "Novel.scriv")
+	write := func(rel, data string) {
+		p := filepath.Join(pkg, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("Files/Data/chapter.rtf", "chapter")
+	write("Settings/.DS_Store", "finder")
+	for _, d := range []string{"Snapshots", "Files/Trash/Empty"} {
+		if err := os.MkdirAll(filepath.Join(pkg, filepath.FromSlash(d)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, target := range map[string]string{"Current": "Files/Data", "Files/Latest": "Data/chapter.rtf"} {
+		if err := os.Symlink(target, filepath.Join(pkg, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ig := ignore.Compile(ignore.GlobalPatterns())
+	man, raw, err := BuildManifest(pkg, ig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Files/Trash/Empty", "Settings", "Snapshots"}; !slices.Equal(man.Dirs, want) {
+		t.Errorf("empty folders %v; want %v", man.Dirs, want)
+	}
+	if want := []Link{{"Current", "Files/Data"}, {"Files/Latest", "Data/chapter.rtf"}}; !slices.Equal(man.Links, want) {
+		t.Errorf("links %v; want %v", man.Links, want)
+	}
+
+	store, err := blob.New(filepath.Join(dir, "blobs"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Put([]byte("chapter")); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out.scriv")
+	if err := Materialize(openEmptyRoot(t, out), man, store.Open); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(filepath.Join(out, "Current")); err != nil || target != "Files/Data" {
+		t.Errorf("Current links to %q (%v)", target, err)
+	}
+	if st, err := os.Lstat(filepath.Join(out, "Snapshots")); err != nil || !st.IsDir() {
+		t.Errorf("Snapshots isn't a folder: %v", err)
+	}
+	_, again, err := BuildManifest(out, ig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != string(raw) {
+		t.Errorf("the copy's manifest differs:\n%s\n%s", again, raw)
+	}
+}
+
+// A package with no empty folders or links has the manifest it had
+// before those were recorded, so its hash, and its place in every index,
+// stays the same.
+func TestAManifestWithoutFoldersOrLinksIsUnchanged(t *testing.T) {
+	pkg := filepath.Join(t.TempDir(), "Talk.key")
+	if err := os.MkdirAll(filepath.Join(pkg, "Data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "Data", "a"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := BuildManifest(pkg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"kind":"package","files":[{"path":"Data/a","hash":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb","size":1}]}`
+	if string(raw) != want {
+		t.Fatalf("manifest %s; want %s", raw, want)
+	}
 }

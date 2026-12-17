@@ -312,14 +312,25 @@ func decryptContent(key []byte, content, dst string) error {
 		if err != nil {
 			return err
 		}
-		if !d.Type().IsRegular() || isLeftover(d.Name()) {
-			return nil
-		}
 		rel, err := filepath.Rel(content, p)
 		if err != nil {
 			return err
 		}
 		target := filepath.Join(dst, rel)
+		// Folders, empty ones too, and links are kept as they are; only
+		// files are sealed.
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(target, 0o700)
+		case d.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case !d.Type().IsRegular() || isLeftover(d.Name()):
+			return nil
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}

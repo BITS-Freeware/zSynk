@@ -184,7 +184,7 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `mtime` | The version's modification time on the device that made it, in Unix nanoseconds; 0 if unknown |
 | `by` | The device that made the version |
 
-A package's manifest is a blob too: `{"kind":"package","files":[{"path":…,"hash":…,"size":…}]}` with the files sorted by path, as Go's `encoding/json` writes it. The package's hash is the SHA-256 of those bytes.
+A package's manifest is a blob too: `{"kind":"package","files":[{"path":…,"hash":…,"size":…}],"dirs":[…],"links":[{"path":…,"target":…}]}`, as Go's `encoding/json` writes it. The package's hash is the SHA-256 of those bytes. `files` are its regular files, `dirs` its empty folders, and `links` its symbolic links, each list sorted by path; `dirs` and `links` are left out when empty, so a package without them hashes as it did before they were recorded. A link's target is relative and names no `.` or `..` step, so it stays inside the package; a package holding any other link isn't synced. Nothing is listed inside a file, a link, or a listed folder ([decision 0024](decisions/0024-packages-keep-their-folders-and-links.md)).
 
 A device reads at most 1,048,576 entries and 512 MiB of index. It also reads at most 65,536 parts per package, 256 keys per vector, 64 characters per vector key or device ID, and counters up to 2^53. Entries that break a rule are dropped. Dropping an entry never deletes anything, because a path missing from an index is never treated as deleted.
 

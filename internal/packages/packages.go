@@ -47,10 +47,44 @@ type FilePart struct {
 	Size    int64  `json:"size"`
 }
 
+// Link is a symbolic link inside a package, kept as its target.
+type Link struct {
+	RelPath string `json:"path"`
+	Target  string `json:"target"`
+}
+
+// Manifest lists what a package holds. Dirs are its empty folders: a
+// folder holding anything else in the manifest comes with it. Both Dirs
+// and Links are left out when there are none, so a package without them
+// hashes as it did before they were recorded.
 type Manifest struct {
 	Kind  Kind       `json:"kind"`
 	Files []FilePart `json:"files"`
+	Dirs  []string   `json:"dirs,omitempty"`
+	Links []Link     `json:"links,omitempty"`
 }
+
+// ErrLinkTarget means a link in a package names a target that could lead
+// outside it.
+var ErrLinkTarget = errors.New("packages: a link's target could lead outside its package")
+
+// CheckLinkTarget accepts a link target only if it is relative and names
+// no "." or ".." step. Such a link, and any link it leads through, stays
+// in the folder that holds it, so none can reach outside the package.
+func CheckLinkTarget(target string) error {
+	if target == "" || len(target) > maxLinkTarget || strings.ContainsRune(target, 0) || strings.HasPrefix(target, "/") {
+		return ErrLinkTarget
+	}
+	for _, step := range strings.Split(target, "/") {
+		if step == "" || step == "." || step == ".." {
+			return ErrLinkTarget
+		}
+	}
+	return nil
+}
+
+// maxLinkTarget is the longest target macOS allows.
+const maxLinkTarget = 1024
 
 func IsPackageName(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
@@ -78,11 +112,21 @@ func BuildManifest(root string, ig *ignore.Matcher) (*Manifest, []byte, error) {
 }
 
 // BuildManifestFS is BuildManifest over fsys, which is rooted at the package.
-// Only regular files are parts; symlinks and special files are skipped. A part
-// whose name a peer would refuse fails the whole manifest, because a package
-// synced without one of its files is a torn package.
+// Regular files are parts, and empty folders and symbolic links are kept;
+// special files are skipped. A name a peer would refuse, or a link that
+// could lead outside the package, fails the whole manifest, because a
+// package synced without one of its files is a torn package.
 func BuildManifestFS(fsys fs.FS, ig *ignore.Matcher) (*Manifest, []byte, error) {
 	var files []FilePart
+	var links []Link
+	// folders are every folder walked; holding are those with something
+	// the manifest records in them.
+	folders, holding := map[string]bool{}, map[string]bool{}
+	hold := func(rel string) {
+		for d := path.Dir(rel); d != "." && !holding[d]; d = path.Dir(d) {
+			holding[d] = true
+		}
+	}
 	err := fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -96,29 +140,53 @@ func BuildManifestFS(fsys fs.FS, ig *ignore.Matcher) (*Manifest, []byte, error) 
 			}
 			return nil
 		}
-		if d.IsDir() || !d.Type().IsRegular() {
+		isLink := d.Type()&fs.ModeSymlink != 0
+		if !d.IsDir() && !isLink && !d.Type().IsRegular() {
 			return nil
 		}
 		if err := safepath.Check(rel); err != nil {
 			return fmt.Errorf("packages: part %q: %w", rel, err)
 		}
-		f, err := fsys.Open(rel)
-		if err != nil {
-			return err
+		hold(rel)
+		switch {
+		case d.IsDir():
+			folders[rel] = true
+		case isLink:
+			target, err := fs.ReadLink(fsys, rel)
+			if err != nil {
+				return err
+			}
+			if err := CheckLinkTarget(target); err != nil {
+				return fmt.Errorf("%w: %q links to %q", err, rel, target)
+			}
+			links = append(links, Link{RelPath: rel, Target: target})
+		default:
+			f, err := fsys.Open(rel)
+			if err != nil {
+				return err
+			}
+			h, n, err := atomicfile.HashReader(f)
+			_ = f.Close()
+			if err != nil {
+				return err
+			}
+			files = append(files, FilePart{RelPath: rel, Hash: h, Size: n})
 		}
-		h, n, err := atomicfile.HashReader(f)
-		_ = f.Close()
-		if err != nil {
-			return err
-		}
-		files = append(files, FilePart{RelPath: rel, Hash: h, Size: n})
 		return nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	var empty []string
+	for d := range folders {
+		if !holding[d] {
+			empty = append(empty, d)
+		}
+	}
+	sort.Strings(empty)
 	sort.Slice(files, func(i, j int) bool { return files[i].RelPath < files[j].RelPath })
-	m := &Manifest{Kind: KindPackage, Files: files}
+	sort.Slice(links, func(i, j int) bool { return links[i].RelPath < links[j].RelPath })
+	m := &Manifest{Kind: KindPackage, Files: files, Dirs: empty, Links: links}
 	raw, err := Canonical(m)
 	if err != nil {
 		return nil, nil, err
@@ -149,13 +217,34 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 
 // Validate checks that every part is a safe relative path with a valid hash
 // and that parts are listed once each, in the sorted order BuildManifest uses.
+// Empty folders and links are checked the same way; nothing may be inside
+// a file, a link, or a folder the manifest says is empty; and every link's
+// target must stay in the package.
 func (m *Manifest) Validate() error {
 	if m.Kind != KindPackage {
 		return fmt.Errorf("packages: manifest kind is %q", m.Kind)
 	}
+	what := make(map[string]string, len(m.Files)+len(m.Dirs)+len(m.Links))
+	add := func(rel, kind, prev string) error {
+		if err := safepath.Check(rel); err != nil {
+			return fmt.Errorf("packages: %s %q: %w", kind, rel, err)
+		}
+		if prev != "" && prev >= rel {
+			return fmt.Errorf("packages: %ss are not sorted and unique at %q", kind, rel)
+		}
+		if other, ok := what[rel]; ok {
+			return fmt.Errorf("packages: %q is both a %s and a %s", rel, other, kind)
+		}
+		what[rel] = kind
+		return nil
+	}
 	for i, f := range m.Files {
-		if err := safepath.Check(f.RelPath); err != nil {
-			return fmt.Errorf("packages: part %q: %w", f.RelPath, err)
+		prev := ""
+		if i > 0 {
+			prev = m.Files[i-1].RelPath
+		}
+		if err := add(f.RelPath, "part", prev); err != nil {
+			return err
 		}
 		if err := blob.ValidateHash(f.Hash); err != nil {
 			return fmt.Errorf("packages: part %q: %w", f.RelPath, err)
@@ -163,8 +252,33 @@ func (m *Manifest) Validate() error {
 		if f.Size < 0 {
 			return fmt.Errorf("packages: part %q has a negative size", f.RelPath)
 		}
-		if i > 0 && m.Files[i-1].RelPath >= f.RelPath {
-			return fmt.Errorf("packages: parts are not sorted and unique at %q", f.RelPath)
+	}
+	for i, d := range m.Dirs {
+		prev := ""
+		if i > 0 {
+			prev = m.Dirs[i-1]
+		}
+		if err := add(d, "folder", prev); err != nil {
+			return err
+		}
+	}
+	for i, l := range m.Links {
+		prev := ""
+		if i > 0 {
+			prev = m.Links[i-1].RelPath
+		}
+		if err := add(l.RelPath, "link", prev); err != nil {
+			return err
+		}
+		if err := CheckLinkTarget(l.Target); err != nil {
+			return fmt.Errorf("%w: %q links to %q", err, l.RelPath, l.Target)
+		}
+	}
+	for rel := range what {
+		for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+			if kind, ok := what[d]; ok {
+				return fmt.Errorf("packages: %q is inside the %s %q", rel, kind, d)
+			}
 		}
 	}
 	return nil
@@ -192,6 +306,30 @@ func Materialize(dir *os.Root, m *Manifest, open BlobOpen) error {
 		}
 		if err := writePart(dir, f, open); err != nil {
 			return fmt.Errorf("packages: part %q: %w", f.RelPath, err)
+		}
+	}
+	for _, d := range m.Dirs {
+		if err := dir.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+		for ; d != "."; d = path.Dir(d) {
+			dirs[d] = true
+		}
+	}
+	// Links go last. Validate saw that nothing is inside one, so no write
+	// above went through a link.
+	for _, l := range m.Links {
+		d := path.Dir(l.RelPath)
+		if d != "." {
+			if err := dir.MkdirAll(d, 0o700); err != nil {
+				return err
+			}
+		}
+		if err := dir.Symlink(l.Target, l.RelPath); err != nil {
+			return fmt.Errorf("packages: link %q: %w", l.RelPath, err)
+		}
+		for ; d != "."; d = path.Dir(d) {
+			dirs[d] = true
 		}
 	}
 	for d := range dirs {

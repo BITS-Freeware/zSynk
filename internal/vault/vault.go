@@ -161,7 +161,8 @@ func (v *Vault) SnapshotFile(folderID, rel string, src io.Reader, hash, reason s
 }
 
 // SnapshotTree keeps a copy of a package. src is rooted at the package;
-// only regular files and directories are copied.
+// its regular files, folders, and links that stay inside it are copied,
+// as the package's manifest records them.
 func (v *Vault) SnapshotTree(folderID, rel string, src fs.FS, hash, reason string) (*EntryMeta, error) {
 	return v.snapshot(folderID, rel, hash, packages.KindPackage, reason, func(content string) error {
 		return copyTree(src, content)
@@ -860,6 +861,9 @@ func copyTree(src fs.FS, dest string) error {
 		if d.IsDir() {
 			return os.MkdirAll(out, 0o700)
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return copyLink(src, rel, out)
+		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
@@ -873,6 +877,22 @@ func copyTree(src fs.FS, dest string) error {
 		}
 		return copyFile(f, out)
 	})
+}
+
+// copyLink copies the link at rel in src to dest. A link that could lead
+// outside its package is left out; its package isn't one zSynk syncs.
+func copyLink(src fs.FS, rel, dest string) error {
+	target, err := fs.ReadLink(src, rel)
+	if err != nil {
+		return err
+	}
+	if packages.CheckLinkTarget(target) != nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return err
+	}
+	return os.Symlink(target, dest)
 }
 
 func exists(p string) bool {
