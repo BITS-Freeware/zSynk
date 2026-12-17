@@ -178,7 +178,7 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `size` | A file's size in bytes, or the sum of a package's parts |
 | `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone |
 | `deleted` | The path was deleted. The entry is a tombstone |
-| `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, or ignored here. Its content fields mean nothing |
+| `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, on another volume mounted in the library, or ignored here. Its content fields mean nothing |
 | `parts` | For a package, the hashes of its files, in manifest order |
 | `exec` | The file is executable, judged by the owner's bit as Git does. Packages never are |
 | `mtime` | The version's modification time on the device that made it, in Unix nanoseconds; 0 if unknown |

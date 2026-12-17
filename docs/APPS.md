@@ -19,6 +19,10 @@ Managed libraries live in `~/zSynk`, outside Documents and Desktop. When iCloud'
 
 A folder in iCloud Drive, or in another cloud storage folder, is refused: zSynk won't sync it in place, and says to move it to a local folder and pick that. zSynk doesn't move it for you. Syncing *through* iCloud is the bug we are replacing: placeholders, eviction, and package tearing.
 
+## Drives and shares inside a library
+
+A library syncs the volume its folder is on. A drive, disk image, or network share mounted at a folder inside a library is left out: the scan lists it as skipped, and zSynk neither writes nor removes anything in it. When it unmounts, the empty folder it leaves doesn't read as deleting what it held. To sync what's on it, add it as a library of its own.
+
 ## iPhone and iPad
 
 In 0.1.0 the phone is read-only. The iOS app keeps each library in its own folder, and Files shows them under zSynk, where apps can open the files to read them. Edits made on the phone don't sync back: the File Provider refuses writes, and no other app can reach the folders themselves ([decision 0011](decisions/0011-file-provider-is-a-read-only-view.md)). Editing on the phone comes later.
