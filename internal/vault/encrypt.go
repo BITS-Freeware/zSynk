@@ -27,32 +27,73 @@ func KeyForPassphrase(root, passphrase string) ([]byte, error) {
 	return keycheckKey(root, passphrase)
 }
 
+// sealingName marks a vault whose encryption hasn't finished: it is
+// written before the keycheck, and removed once everything the key covers,
+// the blob store included, is sealed.
+const sealingName = "sealing"
+
+// SealingInterrupted reports whether the vault at root was being encrypted
+// when it last closed: it has a keycheck, but not everything was sealed.
+func SealingInterrupted(root string) bool {
+	return IsEncrypted(root) && exists(filepath.Join(root, sealingName))
+}
+
+// FinishSealing records that everything the vault's key covers is sealed.
+func FinishSealing(root string) error {
+	if err := os.Remove(filepath.Join(root, sealingName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	syncDir(root)
+	return nil
+}
+
 // EnableEncryption seals every byte in the vault with a key from
 // passphrase, and leaves a keycheck that later opens must match. Versions,
 // package contents, metadata and quarantined bytes all go under the same
 // key. Snapshots that were still copying when this ran stay plain on disk,
-// and are sealed by their own writer when it finishes.
+// and are sealed by their own writer when it finishes. The vault stays
+// marked as being sealed until FinishSealing; while it is, this finishes
+// an interrupted run with the same passphrase.
 func (v *Vault) EnableEncryption(passphrase string) error {
 	if strings.TrimSpace(passphrase) == "" {
 		return errors.New("vault: the passphrase is empty")
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if IsEncrypted(v.Root) {
+	if !IsEncrypted(v.Root) {
+		if err := atomicfile.WriteFile(filepath.Join(v.Root, sealingName), nil, 0o600); err != nil {
+			return err
+		}
+		if err := writeKeycheck(v.Root, passphrase); err != nil {
+			return err
+		}
+	} else if !SealingInterrupted(v.Root) {
 		return errors.New("vault: already encrypted; decrypt it first")
-	}
-	if err := writeKeycheck(v.Root, passphrase); err != nil {
-		return err
 	}
 	key, err := keycheckKey(v.Root, passphrase)
 	if err != nil {
 		return err
 	}
 	v.key = key
-	if err := sealAll(filepath.Join(v.Root, "versions"), key); err != nil {
+	return v.sealAllLocked()
+}
+
+// ResumeSealing seals what an interrupted EnableEncryption left plain. The
+// vault must be open with its key.
+func (v *Vault) ResumeSealing() error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.key == nil {
+		return ErrVaultLocked
+	}
+	return v.sealAllLocked()
+}
+
+func (v *Vault) sealAllLocked() error {
+	if err := sealAll(filepath.Join(v.Root, "versions"), v.key); err != nil {
 		return err
 	}
-	if err := sealAll(filepath.Join(v.Root, "quarantine"), key); err != nil {
+	if err := sealAll(filepath.Join(v.Root, "quarantine"), v.key); err != nil {
 		return err
 	}
 	syncDir(v.Root)
@@ -63,6 +104,17 @@ func (v *Vault) EnableEncryption(passphrase string) error {
 // vault is plaintext again. It refuses a passphrase that doesn't open the
 // keycheck, before touching a byte.
 func (v *Vault) DisableEncryption(passphrase string) error {
+	if err := v.UnsealAll(passphrase); err != nil {
+		return err
+	}
+	return v.DropKeycheck()
+}
+
+// UnsealAll unseals every version and quarantined item and keeps the
+// keycheck, so a failure part way leaves everything still sealed openable,
+// and running it again finishes. It refuses a passphrase that doesn't open
+// the keycheck, before touching a byte.
+func (v *Vault) UnsealAll(passphrase string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	key, err := keycheckKey(v.Root, passphrase)
@@ -72,7 +124,16 @@ func (v *Vault) DisableEncryption(passphrase string) error {
 	if err := unsealAll(filepath.Join(v.Root, "versions"), key); err != nil {
 		return err
 	}
-	if err := unsealAll(filepath.Join(v.Root, "quarantine"), key); err != nil {
+	return unsealAll(filepath.Join(v.Root, "quarantine"), key)
+}
+
+// DropKeycheck makes the vault plaintext again. Only once nothing sealed
+// is left anywhere the key covers: without the keycheck, its salt is gone,
+// and nothing sealed can be opened.
+func (v *Vault) DropKeycheck() error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := os.Remove(filepath.Join(v.Root, sealingName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := os.Remove(filepath.Join(v.Root, keycheckName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -86,7 +147,8 @@ func (v *Vault) DisableEncryption(passphrase string) error {
 // sealAll seals every plain regular file under root, in place. Snapshot
 // work directories below root are skipped: their writer seals them when it
 // finishes. Root itself is never skipped, so this also seals a work
-// directory passed as root.
+// directory passed as root. What an interrupted seal or unseal left is
+// removed: it runs under the vault lock, so nothing else is writing it.
 func sealAll(root string, key []byte) error {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -98,11 +160,28 @@ func sealAll(root string, key []byte) error {
 			}
 			return nil
 		}
+		if isLeftover(d.Name()) {
+			return removeLeftover(p)
+		}
 		if isSealedPath(p) {
 			return nil
 		}
 		return ignoreSealErr(key, p)
 	})
+}
+
+// isLeftover reports whether name is a temp file an interrupted seal,
+// unseal, or write left. The scan ignores these names in libraries, so no
+// version's content holds one of its own.
+func isLeftover(name string) bool {
+	return strings.HasPrefix(name, atomicfile.TempPrefix)
+}
+
+func removeLeftover(p string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // unsealAll is sealAll backwards.
@@ -116,6 +195,9 @@ func unsealAll(root string, key []byte) error {
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if isLeftover(d.Name()) {
+			return removeLeftover(p)
 		}
 		if !isSealedPath(p) {
 			return nil
@@ -143,32 +225,51 @@ func ignoreUnsealErr(key []byte, p string) error {
 	return err
 }
 
-// sealPath seals the plain file at p, replacing it. The plaintext is read
-// whole; snapshot content is copied before this runs, so nothing user-
-// owned reaches here larger than a file the machine already held.
+// sealPath seals the plain file at p, replacing it. It streams, a chunk at
+// a time, so a version of any size seals in constant memory.
 func sealPath(key []byte, p string) error {
-	raw, err := os.ReadFile(p)
-	if err != nil {
+	return replaceFrom(p, func(tmp string) error {
+		in, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		_, err = sealFile(key, in, tmp)
 		return err
-	}
-	sealed, err := sealBytes(key, raw)
-	if err != nil {
-		return err
-	}
-	return atomicfile.WriteFile(p, sealed, 0o600)
+	})
 }
 
-// unsealFile unseals the sealed file at p, replacing it.
+// unsealFile unseals the sealed file at p, replacing it, a chunk at a
+// time.
 func unsealFile(key []byte, p string) error {
-	raw, err := os.ReadFile(p)
+	return replaceFrom(p, func(tmp string) error {
+		return openFileTo(key, p, tmp)
+	})
+}
+
+// replaceFrom replaces the file at p with what fill writes to a sibling
+// temp file, which it syncs, so p is either as it was or replaced whole.
+func replaceFrom(p string, fill func(tmp string) error) error {
+	dir := filepath.Dir(p)
+	f, err := os.CreateTemp(dir, atomicfile.TempPrefix+"*")
 	if err != nil {
 		return err
 	}
-	plain, err := openBytes(key, raw)
-	if err != nil {
+	tmp := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return atomicfile.WriteFile(p, plain, 0o600)
+	if err := fill(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	syncDir(dir)
+	return nil
 }
 
 // sealDir seals a snapshot temp in place: its content and metadata. It
@@ -197,11 +298,7 @@ func decryptContent(key []byte, content, dst string) error {
 	}
 	if !info.IsDir() {
 		if !isSealedPath(content) {
-			raw, err := os.ReadFile(content)
-			if err != nil {
-				return err
-			}
-			return atomicfile.WriteFile(dst, raw, 0o600)
+			return copyPlain(content, dst)
 		}
 		return openFileTo(key, content, dst)
 	}
@@ -212,7 +309,7 @@ func decryptContent(key []byte, content, dst string) error {
 		if err != nil {
 			return err
 		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() || isLeftover(d.Name()) {
 			return nil
 		}
 		rel, err := filepath.Rel(content, p)
@@ -224,14 +321,31 @@ func decryptContent(key []byte, content, dst string) error {
 			return err
 		}
 		if !isSealedPath(p) {
-			raw, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			return atomicfile.WriteFile(target, raw, 0o600)
+			return copyPlain(p, target)
 		}
 		return openFileTo(key, p, target)
 	})
+}
+
+// copyPlain copies the plain file at src to dst, streaming.
+func copyPlain(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // plainSizeOf reports the size the content would have in the clear: what

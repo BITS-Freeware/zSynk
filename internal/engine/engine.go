@@ -171,6 +171,11 @@ func open(dataDir, deviceName string) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	if vaultKey != nil {
+		if err := resumeSealing(vaultRoot(dataDir), v, store); err != nil {
+			return nil, fmt.Errorf("engine: finishing an interrupted encryption: %w", err)
+		}
+	}
 	j, err := journal.Open(filepath.Join(dataDir, "journal"))
 	if err != nil {
 		return nil, err
