@@ -194,6 +194,7 @@ A device never counts under a replica key that may already have been used. It st
 
 - Version vectors decide which version is newer. A newer version replaces an older one, and a delete replaces a version only if the delete's vector is newer.
 - Changing a file's content or executable bit makes a new version. Changing only its time doesn't, so a touch doesn't sync.
+- On a volume that folds case, a peer's rename of a file to another case of its name is followed as a rename when the peer had seen the version here, so it never makes a conflict copy ([decision 0028](decisions/0028-a-folding-volume-follows-changes-of-case.md)).
 - When two versions are concurrent and their content differs, both devices keep both. The winner stays at the path, and the other version goes to `<name>.synk-conflict-<first 8 hex digits of its hash><extension>`. The winner is the version modified later, then the one made by the device whose ID sorts last, then the smaller hash. The time only picks the winner; it never decides which version is newer.
 - When two concurrent versions differ only in the executable bit, the winner's bit is kept, and no copy is made.
 - An edit concurrent with a delete stays.
