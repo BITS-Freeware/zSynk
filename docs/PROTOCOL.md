@@ -92,10 +92,11 @@ framing — runs end to end between the peers as if they were directly
 connected; the relay only carries the bytes.
 
 The relay speaks a small WebSocket dialect. A peer dials
-`ws://…/v1/rooms/<room>` (or `wss://`) and upgrades. Binary frames
+`ws://…/v1/rooms/<room>` (or `wss://`, in any case) and upgrades. Binary frames
 carry the bytes in each direction, at most 1 MiB plus 64 KiB of
 headroom per frame. A text frame, a frame over the size cap, or a
-protocol violation ends the room with close code 1003, 1009, or 1002.
+protocol violation ends the room with close code 1003, 1009, or 1002;
+a close, ping, or pong frame over 125 bytes is a protocol violation.
 A room holds its first peer for the relay's wait period (30 seconds)
 until the second arrives, then closes with 1001 if it doesn't, and a
 peer that arrives after the room ended is refused with 1001. What the

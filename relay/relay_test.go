@@ -395,6 +395,30 @@ func TestTextFrameClosesWith1003(t *testing.T) {
 	}
 }
 
+// RFC 6455 §5.5 caps a control frame at 125 bytes: a bigger ping is a
+// protocol error, not something to echo (the audit's R6).
+func TestOversizedPingClosesWith1002(t *testing.T) {
+	addr := startServer(t, 2*time.Second)
+	room := relay.RoomName("s", "a", "b", "notes")
+	ra := rawDial(t, addr, room)
+	rawDial(t, addr, room)
+	ra.send(0x9, []byte("ping"), true)
+	if op, payload, err := ra.recv(); err != nil || op != 0xa || string(payload) != "ping" {
+		t.Fatalf("a small ping: opcode %#x, %q, %v; want a pong echoing it", op, payload, err)
+	}
+	ra.send(0x9, bytes.Repeat([]byte("p"), 126), true)
+	op, payload, err := ra.recv()
+	if err != nil {
+		t.Fatalf("recv: %v", err)
+	}
+	if op != 0x8 {
+		t.Fatalf("opcode = %#x, want close (0x8)", op)
+	}
+	if code := closeCode(payload); code != 1002 {
+		t.Fatalf("close code = %d, want 1002", code)
+	}
+}
+
 // TestUnmaskedClientFrameRejected: RFC 6455 requires the server to close on
 // an unmasked client frame.
 func TestUnmaskedClientFrameRejected(t *testing.T) {
