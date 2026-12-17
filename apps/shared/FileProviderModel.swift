@@ -23,6 +23,26 @@ enum FileProviderModel {
     static let domain = NSFileProviderDomainIdentifier("synk")
     static let rootID = "synk"
 
+    /// The domain the app registers. Files shows its display name as the
+    /// location's name.
+    static func fileProviderDomain() -> NSFileProviderDomain {
+        NSFileProviderDomain(identifier: domain, displayName: "Synk")
+    }
+
+    /// Asks the system to pull changes from the extension's working-set
+    /// enumerator. The signal goes to the manager of the app's own domain:
+    /// `NSFileProviderManager.default` is the system's default domain, not
+    /// the one the app registered, so a signal there doesn't reach this
+    /// extension's working set.
+    static func signalWorkingSet(completion: @escaping (Error?) -> Void) {
+        guard let manager = NSFileProviderManager(for: fileProviderDomain()) else {
+            completion(NSError(domain: NSFileProviderErrorDomain, code: FPErrorCode.providerNotFound,
+                               userInfo: [NSLocalizedDescriptionKey: Messages.notRegistered]))
+            return
+        }
+        manager.signalEnumerator(for: .workingSet, completionHandler: completion)
+    }
+
     /// Where the engine syncs the libraries: the app group container's
     /// `Documents` when the group is available, otherwise the app's own
     /// `Documents` (the old Files exposure keeps working, and the File
@@ -254,6 +274,8 @@ enum FileProviderModel {
             "Synk libraries are managed by the Synk app and can't be changed from Files."
         static let deletionRejected =
             "Synk libraries are managed by the Synk app and can't be removed from Files."
+        static let notRegistered =
+            "Synk's location in Files isn't set up yet. Open the Synk app to set it up."
     }
 
     /// The File Provider error codes (NSFileProviderErrorDomain). The
@@ -263,6 +285,7 @@ enum FileProviderModel {
         static let noSuchItem = -1005
         static let deletionRejected = -1006
         static let cannotSynchronize = -2005
+        static let providerNotFound = -2001
     }
 
     static func notFoundError(_ id: NSFileProviderItemIdentifier) -> NSError {

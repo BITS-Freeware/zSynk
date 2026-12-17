@@ -79,8 +79,7 @@ final class SyncBridgeTests: XCTestCase {
         // error is a failure.
         var domainError: Error?
         var domainDone = false
-        NSFileProviderManager.add(
-            NSFileProviderDomain(identifier: FileProviderModel.domain, displayName: "Synk")) { err in
+        NSFileProviderManager.add(FileProviderModel.fileProviderDomain()) { err in
             domainError = err
             domainDone = true
         }
@@ -96,11 +95,11 @@ final class SyncBridgeTests: XCTestCase {
             XCTAssertNil(domainError, "the system rejected the domain: \(domainError?.localizedDescription ?? "")")
         }
 
-        // Signal the working set so the system pulls changes from the
-        // extension's enumerator.
+        // Signal the working set the way the app does, so the system
+        // pulls changes from the extension's enumerator.
         var signalError: Error?
         var signalDone = false
-        NSFileProviderManager.default.signalEnumerator(for: .workingSet) { err in
+        FileProviderModel.signalWorkingSet { err in
             signalError = err
             signalDone = true
         }
