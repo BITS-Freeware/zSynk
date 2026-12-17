@@ -162,3 +162,27 @@ func TestUnpairUnknownDevice(t *testing.T) {
 		t.Fatal("unpaired a device that was never paired")
 	}
 }
+
+// Unpairing the last device a library is shared with leaves the library
+// shared with no device, never with every paired device.
+func TestUnpairingALibrarysLastDeviceSharesItWithNoOne(t *testing.T) {
+	a, b, c := openNode(t, "Mac"), openNode(t, "iPhone"), openNode(t, "iPad")
+	must(t, Pair(a, b))
+	must(t, Pair(a, c))
+	dirA := library(t, a, "private", b.Device.DeviceID)
+	dirC := library(t, c, "private")
+	writeFile(t, dirA, "secret.md", "for the iPhone only")
+	if err := c.SyncWith(listen(t, a), "private"); err == nil {
+		t.Fatal("the iPad synced a library shared with the iPhone only")
+	}
+
+	must(t, a.Unpair(b.Device.DeviceID))
+	if err := c.SyncWith(listen(t, a), "private"); err == nil {
+		t.Fatal("after its only device was unpaired, the iPad could sync the library")
+	}
+	wantGone(t, dirC, "secret.md")
+	got, _ := a.Library("private")
+	if got.ShareAll || len(got.ShareWith) != 0 {
+		t.Fatalf("the library shares with all devices %v, or with %q; want no device", got.ShareAll, got.ShareWith)
+	}
+}

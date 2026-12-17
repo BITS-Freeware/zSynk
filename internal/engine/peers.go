@@ -233,8 +233,10 @@ func (n *Node) peerSeen(id, addr string) {
 	_ = n.saveConfigLocked()
 }
 
+// sharesWith reports whether library l syncs with the device. An empty
+// share list means no device; every device takes ShareAll (decision 0020).
 func sharesWith(l config.Library, deviceID string) bool {
-	return len(l.ShareWith) == 0 || slices.Contains(l.ShareWith, deviceID)
+	return l.ShareAll || slices.Contains(l.ShareWith, deviceID)
 }
 
 // shared returns nil if library id syncs with the device now. A library

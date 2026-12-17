@@ -99,9 +99,15 @@ func (n *Node) Unpair(deviceID string) error {
 		name = p.Name
 	}
 	n.Config.RemovePeer(deviceID)
+	var alone []string
 	for i := range n.Config.Libraries {
 		l := &n.Config.Libraries[i]
+		had := len(l.ShareWith)
 		l.ShareWith = slices.DeleteFunc(l.ShareWith, func(id string) bool { return id == deviceID })
+		if had > 0 && len(l.ShareWith) == 0 && !l.ShareAll {
+			// Shared with no device now, never with every device.
+			alone = append(alone, l.ID)
+		}
 	}
 	for p := range n.synced {
 		if p.device == deviceID {
@@ -113,5 +119,9 @@ func (n *Node) Unpair(deviceID string) error {
 	}
 	n.Log.Info("unpaired a device", "device", deviceID)
 	n.publish("peer", "", deviceID, "info", name+" is unpaired; it can pair again with a new offer")
+	for _, id := range alone {
+		n.Log.Info("a library now syncs with no device", "library", id)
+		n.publish("library", id, "", "info", "this library synced only with "+name+", so it syncs with no device now; share it with a device to sync it again")
+	}
 	return nil
 }

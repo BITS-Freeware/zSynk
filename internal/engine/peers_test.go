@@ -119,6 +119,33 @@ func TestShareWithNamesPairedDevices(t *testing.T) {
 	if got := shares(); len(got) != 0 {
 		t.Fatalf("an empty list kept %q", got)
 	}
+	// An empty list shares the library with no device (decision 0020).
+	for _, d := range []*Node{b, c} {
+		if err := a.shared("notes", d.Device.DeviceID); !errors.Is(err, ErrNotShared) {
+			t.Fatalf("an empty list shares with %s: %v", d.Device.Name, err)
+		}
+	}
+	lib.ShareWith, lib.ShareAll = []string{b.Device.DeviceID}, true
+	must(t, a.EnableLibrary(lib))
+	if got, _ := a.Library("notes"); !got.ShareAll || got.ShareWith != nil {
+		t.Fatalf("all %v, list %q; every device takes no list", got.ShareAll, got.ShareWith)
+	}
+	if err := a.shared("notes", c.Device.DeviceID); err != nil {
+		t.Fatalf("every device left out the iPad: %v", err)
+	}
+	lib.ShareWith, lib.ShareAll = nil, false
+	must(t, a.EnableLibrary(lib))
+	if got, _ := a.Library("notes"); !got.ShareAll {
+		t.Fatal("an update without a list or every device stopped sharing with every device")
+	}
+
+	// A new library without a list or every device syncs with every
+	// device, as before.
+	fresh := config.Library{ID: "fresh", Preset: "custom", Path: filepath.Join(t.TempDir(), "fresh")}
+	must(t, a.EnableLibrary(fresh))
+	if got, _ := a.Library("fresh"); !got.ShareAll {
+		t.Fatal("a new library without a list doesn't sync with every device")
+	}
 }
 
 // Each device learns where the other is from the sessions between them,
