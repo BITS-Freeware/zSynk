@@ -30,7 +30,6 @@ import (
 	"github.com/BITS-Freeware/zSynk/internal/pairing"
 	"github.com/BITS-Freeware/zSynk/internal/safepath"
 	"github.com/BITS-Freeware/zSynk/internal/vault"
-	"github.com/BITS-Freeware/zSynk/relay"
 )
 
 func main() {
@@ -936,11 +935,7 @@ func setRelay(t *target, relayURL string) error {
 		_, err := t.daemon.SetRelay(relayURL)
 		return err
 	}
-	if err := relay.ValidateRelayURL(relayURL); err != nil {
-		return err
-	}
-	t.node.Config.Relay = relayURL
-	return config.Save(t.node.DataDir, t.node.Config)
+	return t.node.SetRelay(relayURL)
 }
 
 func getRelay(t *target) (string, error) {
@@ -951,7 +946,7 @@ func getRelay(t *target) (string, error) {
 		}
 		return st.Relay, nil
 	}
-	return t.node.Config.Relay, nil
+	return t.node.Status().Relay, nil
 }
 
 // cmdRemove forgets a library. Synk keeps the files, the versions in the

@@ -279,7 +279,7 @@ func (n *Node) handlePairJoin(c *tls.Conn, pub ed25519.PublicKey, msg transport.
 	if err != nil {
 		return err
 	}
-	return transport.WriteMsg(c, transport.Msg{Kind: transport.KindPairOK, Name: n.Device.Name, ListenPort: n.listenPort(), Proof: proof})
+	return transport.WriteMsg(c, transport.Msg{Kind: transport.KindPairOK, Name: n.DeviceName(), ListenPort: n.listenPort(), Proof: proof})
 }
 
 func (n *Node) handleHello(c net.Conn, p config.Peer, msg transport.Msg, viaRelay bool) (err error) {
@@ -592,7 +592,7 @@ func (n *Node) JoinPeer(addr, code, token, fingerprint string) error {
 	if err != nil {
 		return err
 	}
-	if err := transport.WriteMsg(c, transport.Msg{Kind: transport.KindPairJoin, Name: n.Device.Name, ListenPort: n.listenPort(), Proof: proof}); err != nil {
+	if err := transport.WriteMsg(c, transport.Msg{Kind: transport.KindPairJoin, Name: n.DeviceName(), ListenPort: n.listenPort(), Proof: proof}); err != nil {
 		return err
 	}
 	resp, err := transport.ReadMsgLimit(c, transport.MaxPreAuthFrame)

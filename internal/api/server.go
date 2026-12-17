@@ -325,7 +325,7 @@ func offerFor(n *engine.Node, p pairing.Pending) Offer {
 		Code:        p.Code,
 		Token:       p.Token,
 		DeviceID:    n.Device.DeviceID,
-		Name:        n.Device.Name,
+		Name:        n.DeviceName(),
 		Fingerprint: l.Fingerprint,
 		Addresses:   l.Addrs,
 		QR:          l.URI(),
@@ -617,8 +617,7 @@ func (s *Server) setDeviceName(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	s.Node.Config.DeviceName = name
-	if err := config.Save(s.Node.DataDir, s.Node.Config); err != nil {
+	if err := s.Node.SetDeviceName(name); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save name: "+err.Error())
 		return
 	}
@@ -639,8 +638,7 @@ func (s *Server) setRelay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.Node.Config.Relay = relayURL
-	if err := config.Save(s.Node.DataDir, s.Node.Config); err != nil {
+	if err := s.Node.SetRelay(relayURL); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save relay: "+err.Error())
 		return
 	}
