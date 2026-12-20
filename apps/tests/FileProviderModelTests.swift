@@ -190,4 +190,73 @@ final class FileProviderModelTests: XCTestCase {
         XCTAssertNil(PairLink(link: "garbage"))
         XCTAssertNil(PairLink(link: "synk://pair?code=only-a-code"), "a link missing token/fingerprint must not parse")
     }
+
+    // MARK: Registering the domain
+
+    private let notFound = NSError(domain: NSFileProviderErrorDomain, code: -2001)
+
+    func testRegisteringTriesAgainWhileTheExtensionIsNotFound() {
+        let got = registration(answering: [notFound, notFound, nil], retryDelays: [0.5, 1, 2])
+        XCTAssertTrue(got.finished)
+        XCTAssertNil(got.error, "the third try worked")
+        XCTAssertEqual(got.asked, 3)
+        XCTAssertEqual(got.waited, [0.5, 1])
+    }
+
+    func testRegisteringGivesUpAfterTheLastWait() {
+        let got = registration(answering: Array(repeating: notFound as Error?, count: 5), retryDelays: [1, 2])
+        XCTAssertTrue(got.finished)
+        XCTAssertTrue(FileProviderModel.isProviderNotFound(got.error), "it ends with the system's last answer")
+        XCTAssertEqual(got.asked, 3)
+        XCTAssertEqual(got.waited, [1, 2])
+    }
+
+    func testAnExistingDomainIsRegistered() {
+        let exists = NSError(domain: NSCocoaErrorDomain, code: 516) // NSFileWriteFileExistsError
+        let got = registration(answering: [exists], retryDelays: [1])
+        XCTAssertTrue(got.finished)
+        XCTAssertNil(got.error)
+        XCTAssertEqual(got.asked, 1)
+    }
+
+    func testOtherErrorsEndRegisteringAtOnce() {
+        let refused = NSError(domain: NSFileProviderErrorDomain, code: -1000)
+        let got = registration(answering: [refused, nil], retryDelays: [1])
+        XCTAssertTrue(got.finished)
+        XCTAssertEqual(got.error.map { $0 as NSError }?.code, -1000)
+        XCTAssertEqual(got.asked, 1)
+        XCTAssertEqual(got.waited, [])
+    }
+
+    /// Registers against `answers`, in order, with a clock that doesn't
+    /// wait.
+    private func registration(answering answers: [Error?], retryDelays: [TimeInterval]) -> Registration {
+        var answers = answers
+        var got = Registration()
+        FileProviderModel.registerDomain(
+            retryDelays: retryDelays,
+            add: { done in
+                got.asked += 1
+                done(answers.isEmpty ? nil : answers.removeFirst())
+            },
+            after: { delay, work in
+                got.waited.append(delay)
+                work()
+            },
+            completion: { error in
+                got.error = error
+                got.finished = true
+            }
+        )
+        return got
+    }
+}
+
+/// How registering the domain went: how it ended, how many times it
+/// asked the system, and how long it waited between.
+private struct Registration {
+    var error: Error?
+    var finished = false
+    var asked = 0
+    var waited: [TimeInterval] = []
 }
