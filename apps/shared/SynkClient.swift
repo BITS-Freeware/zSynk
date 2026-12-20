@@ -46,7 +46,9 @@ struct SynkClient {
         try await get("apps")
     }
 
-    func libraries() async throws -> [LibraryState] {
+    /// The libraries as the config holds them. Their counts and errors
+    /// are in the status (`LibraryState`).
+    func libraries() async throws -> [SynkLibrary] {
         try await get("libraries")
     }
 

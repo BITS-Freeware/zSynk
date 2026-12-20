@@ -166,7 +166,7 @@ final class SynkClientTests: XCTestCase {
         _ = try await client.enable(preset: "custom", path: dir.path, label: "Notes", id: "notes")
         let ignored = try await client.setIgnore(libraryID: "notes", patterns: ["Archive/**", "*.tmp"])
         XCTAssertEqual(ignored.id, "notes")
-        let listed = try await client.libraries().first { $0.libraryID == "notes" }
+        let listed = try await client.libraries().first { $0.id == "notes" }
         XCTAssertEqual(listed?.ignore ?? [], ["Archive/**", "*.tmp"])
 
         let limits = VaultLimits(keepVersions: 0, maxAgeDays: 90, maxBytes: 0)

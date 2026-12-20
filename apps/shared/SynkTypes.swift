@@ -54,6 +54,8 @@ struct SynkLibrary: Codable, Identifiable {
     let path: String
     let paused: Bool
     let shareWith: [String]?
+    /// This device's own ignore patterns for the library.
+    let ignore: [String]?
 }
 
 /// One library on this device. `paused` is true while `synk pause` holds it.
