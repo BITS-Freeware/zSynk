@@ -306,7 +306,7 @@ func (n *Node) opsFor(lib *config.Library, local, remote *reconcile.Index) []rec
 		unconfirmed = setOf(res.Unconfirmed)
 	}
 	skip := func(p string, kind reconcile.Kind) bool {
-		return ig.Match(p, kind == reconcile.KindPackage) || scan.InAppLibrary(p) || under(unconfirmed, p)
+		return ig.Match(p, kind.IsFolder()) || scan.InAppLibrary(p) || under(unconfirmed, p)
 	}
 	var out []reconcile.Op
 	for _, op := range reconcile.Reconcile(local, remote) {
@@ -333,7 +333,8 @@ func under(set map[string]bool, p string) bool {
 
 // brake picks the deletes in a scan to hold for confirmation: the ones
 // whose content is gone from the library, if there are too many of them,
-// or all of them.
+// or all of them. A folder's delete is never held: it holds no content,
+// and a device removes a folder only once it's empty.
 func brake(prev, next *reconcile.Index, deleted []string, confirmed map[string]bool, all bool) []string {
 	kept := map[string]bool{}
 	for _, e := range next.Entries {
@@ -343,23 +344,36 @@ func brake(prev, next *reconcile.Index, deleted []string, confirmed map[string]b
 	}
 	var lossy []string
 	for _, p := range deleted {
-		if !confirmed[p] && !kept[prev.Entries[p].Hash] {
+		if e := prev.Entries[p]; !confirmed[p] && e.Kind != reconcile.KindDir && !kept[e.Hash] {
 			lossy = append(lossy, p)
 		}
 	}
 	if all {
 		return lossy
 	}
-	if !tooManyDeletes(len(lossy), liveEntries(prev)) {
+	if !tooManyDeletes(len(lossy), liveFiles(prev)) {
 		return nil
 	}
 	return lossy
 }
 
+// liveEntries counts the paths idx holds, folders included.
 func liveEntries(idx *reconcile.Index) int {
 	live := 0
 	for _, e := range idx.Entries {
 		if !e.Deleted {
+			live++
+		}
+	}
+	return live
+}
+
+// liveFiles counts the files and packages idx holds: what the brake
+// weighs deletes against. Folders don't count, as their deletes don't.
+func liveFiles(idx *reconcile.Index) int {
+	live := 0
+	for _, e := range idx.Entries {
+		if !e.Deleted && e.Kind != reconcile.KindDir {
 			live++
 		}
 	}

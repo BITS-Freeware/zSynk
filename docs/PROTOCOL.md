@@ -177,9 +177,9 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | Field | Meaning |
 | --- | --- |
 | `path` | Relative to the library, with `/` between names. It must be clean, valid UTF-8, without backslashes or NUL, outside `.synk`, and equal to its key |
-| `kind` | `file` or `package` |
-| `hash` | The SHA-256 of a file's content, or of a package's manifest |
-| `size` | A file's size in bytes, or the sum of a package's parts |
+| `kind` | `file`, `package`, or `dir` (a folder) |
+| `hash` | The SHA-256 of a file's content, or of a package's manifest. A folder has none |
+| `size` | A file's size in bytes, or the sum of a package's parts. A folder's is 0 |
 | `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone |
 | `deleted` | The path was deleted. The entry is a tombstone |
 | `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, on another volume mounted in the library, or ignored here. Its content fields mean nothing |
@@ -189,6 +189,8 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `by` | The device that made the version |
 
 A package's manifest is a blob too: `{"kind":"package","files":[{"path":…,"hash":…,"size":…}],"dirs":[…],"links":[{"path":…,"target":…}]}`, as Go's `encoding/json` writes it. The package's hash is the SHA-256 of those bytes. `files` are its regular files, `dirs` its empty folders, and `links` its symbolic links, each list sorted by path; `dirs` and `links` are left out when empty, so a package without them hashes as it did before they were recorded. A link's target is relative and names no `.` or `..` step, so it stays inside the package; a package holding any other link isn't synced. Nothing is listed inside a file, a link, or a listed folder ([decision 0024](decisions/0024-packages-keep-their-folders-and-links.md)).
+
+Every folder in a library has an entry of its own, so an empty folder syncs and a folder stays where it is when what it held is deleted. A folder entry says only that the folder is there, or was deleted: it has no `hash`, `size`, `parts`, or `exec`, its `mtime` is 0, and its version changes when the folder is made or deleted, not when what it holds changes. A device drops a folder entry that has content fields, or whose name it would read as a package. Packages stay single entries; the folders inside them are in their manifests ([decision 0030](decisions/0030-folders-sync-as-paths-of-their-own.md)).
 
 A device reads at most 1,048,576 entries and 512 MiB of index. It also reads at most 65,536 parts per package, 256 keys per vector, 64 characters per vector key or device ID, and counters up to 2^53. Entries that break a rule are dropped. Dropping an entry never deletes anything, because a path missing from an index is never treated as deleted. An index whose entries are over the limit is refused whole. A device keeps the tombstone of every delete it knows of, so deletes count toward the limit too ([decision 0025](decisions/0025-delete-records-are-kept.md)).
 
@@ -202,6 +204,8 @@ A device never counts under a replica key that may already have been used. It st
 - When two versions are concurrent and their content differs, both devices keep both. The winner stays at the path, and the other version goes to `<name>.synk-conflict-<first 8 hex digits of its hash><extension>`. The winner is the version modified later, then the one made by the device whose ID sorts last, then the smaller hash. The time only picks the winner; it never decides which version is newer.
 - When two concurrent versions differ only in the executable bit, the winner's bit is kept, and no copy is made.
 - An edit concurrent with a delete stays.
+- A device removes a folder only when it's empty, but for `.DS_Store`, `Thumbs.db`, and `._` files, which the global ignore patterns keep out of every library and which go with the folder. A folder that holds anything else stays, and the delete waits for the next sync: once the files in it are deleted, it goes. A file a device added to a folder a peer deleted brings the folder back on that peer.
+- A folder wins over a concurrent file or package at its path, because what it holds is named under it; the file or package goes to its conflict name. A newer file or package replaces a folder once the folder is empty. If the folder still holds something, the device keeps it and puts the file beside it under its conflict name, and its next scan records the folder as a newer version, which peers then follow.
 - Applying a version gives the file its executable bit and modification time.
 - Some file systems don't keep executable bits: FAT, exFAT, NTFS and SMB shares show every file as executable, or none. A library on any file system except APFS, HFS+, ZFS and NFS on macOS, or ext4, XFS, Btrfs, tmpfs, ZFS, F2FS, bcachefs, overlayfs and NFS on Linux, ignores the bits its files show. A path it already knows keeps the bit its index has, and a new file isn't executable.
 

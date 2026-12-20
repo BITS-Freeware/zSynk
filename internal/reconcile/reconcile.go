@@ -13,8 +13,15 @@ type Kind string
 const (
 	KindFile    Kind = "file"
 	KindPackage Kind = "package"
-	KindDir     Kind = "dir"
+	// KindDir is a folder. It carries no content: its entry says only that
+	// the folder exists, or was deleted, and its version changes when it's
+	// made or deleted, not when what it holds changes.
+	KindDir Kind = "dir"
 )
+
+// IsFolder reports whether entries of kind k are folders on disk: plain
+// folders and packages.
+func (k Kind) IsFolder() bool { return k == KindDir || k == KindPackage }
 
 // Entry is one path in a folder index. Deleted entries are tombstones.
 type Entry struct {
@@ -251,13 +258,17 @@ func set(r Entry, v vector.Vector) Op {
 	return Op{Kind: OpSet, Path: r.Path, KindFile: r.Kind, Hash: r.Hash, Size: r.Size, Vector: v, Parts: r.Parts, Meta: r.Meta}
 }
 
-// wins reports whether version a wins over a concurrent version b. The one
+// wins reports whether version a wins over a concurrent version b. A
+// folder wins over a file or package: what it holds is named under it, so
+// it can't move to a conflict name, and the file can. Otherwise the one
 // modified later wins, as the edit an app most likely shows; the time only
 // picks the winner, it never decides which version is newer. Ties go to
 // the device ID that sorts last, then to the smaller hash, so the order is
 // total and every peer picks the same winner.
 func wins(a, b Entry) bool {
 	switch {
+	case (a.Kind == KindDir) != (b.Kind == KindDir):
+		return a.Kind == KindDir
 	case a.MTime != b.MTime:
 		return a.MTime > b.MTime
 	case a.By != b.By:

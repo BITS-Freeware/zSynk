@@ -103,6 +103,11 @@ func caseRenames(local, remote *reconcile.Index) []caseRename {
 		if to == from || path.Dir(to) != path.Dir(from) || remote.Entries[to].Kind != l.Kind {
 			continue
 		}
+		if l.Kind == reconcile.KindDir {
+			// A folder's change of case renames every path under it, which
+			// this doesn't follow yet.
+			continue
+		}
 		out = append(out, caseRename{from: from, to: to, gone: gone})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].from < out[j].from })
@@ -151,11 +156,11 @@ func (n *Node) followCaseRenamesLocked(lib *config.Library, local, remote *recon
 //   - A remote version at a path local deleted in a newer version is left
 //     where it is, for reconcile to pass over: it's old, not a collision.
 //   - Of the distinct live paths left in a fold group, the one a live local
-//     entry holds keeps its name, and otherwise the first in sort order
-//     does. A remote entry at another path is dropped when the keeper
-//     already holds its content, and otherwise becomes a set at a conflict
-//     name spelled like the keeper's path, with the entry's own content
-//     hash in the name.
+//     entry holds keeps its name, and otherwise the first folder in sort
+//     order does, or the first path. A remote entry at another path is
+//     dropped when the keeper already holds its content or it's a folder,
+//     and otherwise becomes a set at a conflict name spelled like the
+//     keeper's path, with the entry's own content hash in the name.
 //
 // Local entries are never rewritten: their names are what the files on
 // disk are. Because conflict names always borrow the keeper's spelling,
@@ -233,6 +238,16 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 				break
 			}
 		}
+		if !localHeld[keeper] {
+			// A folder keeps its name over a file, as a folder can't take
+			// a conflict name.
+			for _, p := range paths {
+				if out.Entries[p].Kind == reconcile.KindDir {
+					keeper = p
+					break
+				}
+			}
+		}
 		want, have := local.Entries[keeper]
 		if !have {
 			want, have = out.Entries[keeper]
@@ -245,8 +260,10 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 			if !ok || e.Deleted || e.Incomplete {
 				continue
 			}
-			// Content the keeper already holds needs no second file here.
-			if have && want.Hash == e.Hash && want.Kind == e.Kind {
+			// Content the keeper already holds needs no second file here,
+			// and a folder can't move to a conflict name, as what it holds
+			// is named under it.
+			if have && want.Hash == e.Hash && want.Kind == e.Kind || e.Kind == reconcile.KindDir {
 				delete(out.Entries, p)
 				continue
 			}

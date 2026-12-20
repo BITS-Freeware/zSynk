@@ -59,7 +59,7 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 		next.FolderID = prev.FolderID
 	}
 	ignored := func(p string, k Kind) bool {
-		return opts.Ignored != nil && opts.Ignored(p, k == KindPackage)
+		return opts.Ignored != nil && opts.Ignored(p, k.IsFolder())
 	}
 	unconfirmed := map[string]bool{}
 	for _, p := range opts.Unconfirmed {

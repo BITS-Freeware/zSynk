@@ -57,8 +57,12 @@ func TestScanFilesAndPackage(t *testing.T) {
 	write(t, root, ".synk/staging/tx/new", "staged")
 	res, _ := run(t, root, Options{Ignore: Ignorer([]string{".obsidian/cache/"})})
 	got := items(res)
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("items %+v", res.Items)
+	}
+	// A folder is a path of its own; the one it holds is ignored.
+	if it := got[".obsidian"]; it.Kind != reconcile.KindDir || it.Hash != "" || it.Incomplete {
+		t.Fatalf("%+v", it)
 	}
 	if it := got["a.md"]; it.Kind != reconcile.KindFile || it.Hash != atomicfile.HashBytes([]byte("hello")) {
 		t.Fatalf("%+v", it)
@@ -174,7 +178,11 @@ func TestPlaceholders(t *testing.T) {
 	if it := got["both.md"]; it.Incomplete || it.Hash == "" {
 		t.Fatalf("a downloaded file lost to its stale placeholder: %+v", it)
 	}
-	if len(got) != 3 {
+	// The two folders, which are there, are paths of their own.
+	if got["notes"].Kind != reconcile.KindDir || got[".obsidian"].Kind != reconcile.KindDir {
+		t.Fatalf("items %+v", res.Items)
+	}
+	if len(got) != 5 {
 		t.Fatalf("items %+v", res.Items)
 	}
 }

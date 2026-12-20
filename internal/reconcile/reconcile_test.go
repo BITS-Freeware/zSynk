@@ -120,6 +120,8 @@ func TestWinsIsATotalOrder(t *testing.T) {
 		name          string
 		winner, loser Entry
 	}{
+		{"a folder over a file", Entry{Kind: KindDir}, with(func(e *Entry) { e.MTime, e.By, e.Hash = 101, "C", "aaaa" })},
+		{"a folder over a package", Entry{Kind: KindDir}, with(func(e *Entry) { e.MTime, e.Kind = 101, KindPackage })},
 		{"the later edit", with(func(e *Entry) { e.MTime, e.By, e.Hash, e.Kind = 101, "A", "cccc", KindPackage }), base},
 		{"the device that sorts last", with(func(e *Entry) { e.By, e.Hash, e.Kind = "C", "cccc", KindPackage }), base},
 		{"the smaller hash", with(func(e *Entry) { e.Hash, e.Kind = "aaaa", KindPackage }), base},
@@ -237,5 +239,33 @@ func TestIdenticalHashMergesVector(t *testing.T) {
 	}
 	if ops[0].Vector.Get("A") != 1 || ops[0].Vector.Get("B") != 4 {
 		t.Fatalf("%v", ops[0].Vector)
+	}
+}
+
+// A folder and a concurrent file at one path: the folder stays at the path
+// on both devices, and the file goes to its conflict name.
+func TestAFolderWinsOverAConcurrentFile(t *testing.T) {
+	dir := Entry{Path: "Plans", Kind: KindDir, Vector: vector.Vector{"A": 1}, Meta: Meta{By: "A"}}
+	file := Entry{Path: "Plans", Kind: KindFile, Hash: "ffff", Size: 4, Vector: vector.Vector{"B": 1}, Meta: Meta{MTime: 9, By: "B"}}
+	for _, c := range []struct{ local, remote Entry }{{dir, file}, {file, dir}} {
+		ops := Reconcile(idx("X", c.local), idx("Y", c.remote))
+		if len(ops) != 1 {
+			t.Fatalf("ops %+v", ops)
+		}
+		op := ops[0]
+		if op.Kind != OpConflict || op.KindFile != KindDir || op.Hash != "" ||
+			op.ConflictKind != KindFile || op.ConflictHash != "ffff" || op.ConflictPath != ConflictPath("Plans", "ffff") {
+			t.Fatalf("local %s: %+v", c.local.Kind, op)
+		}
+	}
+}
+
+// Two devices that each made the same folder merge their versions.
+func TestTheSameFolderOnTwoDevicesMerges(t *testing.T) {
+	a := Entry{Path: "Inbox", Kind: KindDir, Vector: vector.Vector{"A": 1}}
+	b := Entry{Path: "Inbox", Kind: KindDir, Vector: vector.Vector{"B": 1}}
+	ops := Reconcile(idx("A", a), idx("B", b))
+	if len(ops) != 1 || ops[0].Kind != OpMergeVector || !vector.Equal(ops[0].Vector, vector.Vector{"A": 1, "B": 1}) {
+		t.Fatalf("ops %+v", ops)
 	}
 }
