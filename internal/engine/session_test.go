@@ -224,16 +224,26 @@ func (c *holdDone) Write(p []byte) (int, error) {
 
 // A session can take longer than idleTimeout in all, as long as data
 // keeps moving.
+//
+// Between messages each device does its own work, such as scanning the
+// library and saving its config, and the other device waits for it. A
+// pause there longer than idleTimeout, from a busy test machine, reads as
+// a device that stopped responding, so the timeout here leaves a second
+// for it: at 300 ms, a pause on the dialer's side before it had sent its
+// index and want list ended the session on a macOS runner.
 func TestSlowSessionsFinish(t *testing.T) {
 	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
-	a.idleTimeout, b.idleTimeout = 300*time.Millisecond, 300*time.Millisecond
+	a.idleTimeout, b.idleTimeout = time.Second, time.Second
 	must(t, Pair(a, b))
 	dirA, dirB := library(t, a, "notes"), library(t, b, "notes")
 	content := strings.Repeat("v", 2<<20)
 	writeFile(t, dirA, "talk.mov", content)
+	// The connection in the middle passes at most 32 KiB at a time, so the
+	// 2 MiB take at least 64 steps of 40 ms: over 2.5 s, more than twice
+	// the timeout, with no step anywhere near it.
 	slow := mitm(t, listen(t, a), func(up bool, _ int64, _ []byte) {
 		if !up {
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(40 * time.Millisecond)
 		}
 	})
 	start := time.Now()
