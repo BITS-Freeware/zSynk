@@ -2,6 +2,8 @@ package apply
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
@@ -24,8 +26,8 @@ func TestRenameCaseFollowsAChangeOfCase(t *testing.T) {
 	gone := f.gone("notes.md")
 
 	must(t, f.env.RenameCase("notes.md", "Notes.md", gone, f.idx))
-	if got := f.read("Notes.md"); got != "v1" {
-		t.Fatalf("Notes.md: %q", got)
+	if got := f.read("Notes.md"); got != "v1" || !f.listed("Notes.md") || f.listed("notes.md") {
+		t.Fatalf("Notes.md: %q; listed as Notes.md %v, as notes.md %v", got, f.listed("Notes.md"), f.listed("notes.md"))
 	}
 	moved := f.idx.Entries["Notes.md"]
 	if moved.Deleted || moved.Hash != c.hash || len(moved.Vector) != 0 {
@@ -53,7 +55,7 @@ func TestRenameCaseLeavesAChangedFile(t *testing.T) {
 	if err := f.env.RenameCase("notes.md", "Notes.md", gone, f.idx); !errors.Is(err, ErrChangedSinceScan) {
 		t.Fatalf("err = %v", err)
 	}
-	if got := f.read("notes.md"); got != "edited since the scan" || f.exists("Notes.md") {
+	if got := f.read("notes.md"); got != "edited since the scan" || !f.listed("notes.md") || f.listed("Notes.md") {
 		t.Fatal("moved a file that changed since the scan")
 	}
 	if e := f.idx.Entries["notes.md"]; e.Deleted {
@@ -91,4 +93,21 @@ func TestRenameCaseRefusesOtherNames(t *testing.T) {
 			t.Fatalf("renaming to %q changed something", to)
 		}
 	}
+}
+
+// listed reports whether rel's folder lists a name spelled exactly as
+// rel's. Where the file system folds case, a file opens under any
+// spelling of its name, so only the listing shows which one it has.
+func (f *fixture) listed(rel string) bool {
+	f.t.Helper()
+	ents, err := os.ReadDir(filepath.Dir(f.abs(rel)))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, e := range ents {
+		if e.Name() == filepath.Base(rel) {
+			return true
+		}
+	}
+	return false
 }
