@@ -74,26 +74,23 @@ final class SyncBridgeTests: XCTestCase {
         XCTAssertTrue(snapshot.contains { $0.id == "synk/\(FileProviderModel.encode(library.lastPathComponent))" },
                       "the fixture library isn't in the snapshot: \(snapshot.map(\.id))")
 
-        // Register the domain. Re-registering an existing domain is
-        // expected (the disk location already exists), so only a real
-        // error is a failure.
+        // Register the domain the way the app does. On a simulator booted
+        // for this run, the system may not have found the extension yet
+        // when the tests start; registering tries again for a while.
         var domainError: Error?
         var domainDone = false
-        NSFileProviderManager.add(FileProviderModel.fileProviderDomain()) { err in
+        let started = Date()
+        FileProviderModel.registerDomain { err in
             domainError = err
             domainDone = true
         }
-        let domainDeadline = Date().addingTimeInterval(15)
+        let domainDeadline = Date().addingTimeInterval(60)
         while !domainDone && Date() < domainDeadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         XCTAssertTrue(domainDone, "the system never answered the domain registration")
-        if let err = domainError as? NSError,
-           err.domain == NSCocoaErrorDomain, err.code == 516 { // NSFileWriteFileExistsError
-            // Expected on a re-run; the domain is already registered.
-        } else {
-            XCTAssertNil(domainError, "the system rejected the domain: \(domainError?.localizedDescription ?? "")")
-        }
+        XCTAssertNil(domainError, "the system rejected the domain after \(Int(Date().timeIntervalSince(started))) s: "
+                     + (domainError?.localizedDescription ?? ""))
 
         // Signal the working set the way the app does, so the system
         // pulls changes from the extension's enumerator.
