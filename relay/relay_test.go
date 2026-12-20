@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,9 @@ func rawDial(t *testing.T, addr, room string) *rawClient {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
+	// The test owns the connection until it ends, even one it drops:
+	// otherwise the garbage collector may close it part way through.
+	t.Cleanup(func() { _ = conn.Close() })
 	key := make([]byte, 16)
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
@@ -416,6 +420,25 @@ func TestOversizedPingClosesWith1002(t *testing.T) {
 	}
 	if code := closeCode(payload); code != 1002 {
 		t.Fatalf("close code = %d, want 1002", code)
+	}
+}
+
+// A raw client the test drops stays connected until the test ends. If the
+// garbage collector closed its socket, the relay would see that peer leave
+// and close the other one, which reads as a failure of whatever the test
+// checks next (TestOversizedPingClosesWith1002 failed this way in CI).
+func TestADroppedRawClientStaysConnected(t *testing.T) {
+	addr := startServer(t, 2*time.Second)
+	room := relay.RoomName("s", "a", "b", "notes")
+	ra := rawDial(t, addr, room)
+	rawDial(t, addr, room)
+	for range 3 {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond)
+	}
+	ra.send(0x9, []byte("ping"), true)
+	if op, payload, err := ra.recv(); err != nil || op != 0xa || string(payload) != "ping" {
+		t.Fatalf("opcode %#x, %q, %v; want a pong: the dropped client's socket was closed", op, payload, err)
 	}
 }
 
