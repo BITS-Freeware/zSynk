@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"io"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -90,17 +91,27 @@ func relayContract(t *testing.T, url string) {
 	// free by the time each end's Close returns.
 	t.Run("the room used again at once", func(t *testing.T) {
 		s := secret()
+		start := time.Now()
 		for i := range 100 {
 			a, b := dial(t, s), dial(t, s)
 			exchange(t, a, b, "hello")
 			exchange(t, b, a, "world")
-			if i%2 == 0 {
-				a.Close()
-				b.Close()
-			} else {
-				b.Close()
-				a.Close()
+			first, second := a, b
+			if i%2 == 1 {
+				first, second = b, a
 			}
+			// A device closes the TLS session inside first, which leaves
+			// the connection's write deadline in the past.
+			if conn, ok := first.(net.Conn); ok && i%4 < 2 {
+				_ = conn.SetWriteDeadline(time.Now())
+			}
+			first.Close()
+			second.Close()
+		}
+		// Each Close waits for the relay's answer to its close frame, which
+		// comes at once; a second each would mean the relay never heard.
+		if took := time.Since(start); took > 10*time.Second {
+			t.Fatalf("a hundred sessions took %v", took)
 		}
 	})
 
