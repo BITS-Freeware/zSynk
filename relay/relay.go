@@ -773,7 +773,14 @@ func (c *peerConn) sendClose(code int, reason string) bool {
 	c.gone.Store(true)
 	c.closeCode = code
 	c.closeReason = reason
-	c.writeDeadlineLocked()
+	if c.server {
+		c.writeDeadlineLocked()
+	} else {
+		// The TLS session inside closes first, and once its close_notify
+		// is out it leaves the write deadline in the past. The close
+		// frame still has to go: the relay lets go of the room on it.
+		_ = c.conn.SetWriteDeadline(time.Now().Add(closeWait))
+	}
 	_ = writeFrame(c.w, opClose, closePayload(code, reason), !c.server)
 	if bw, ok := c.w.(*bufio.Writer); ok {
 		_ = bw.Flush()
