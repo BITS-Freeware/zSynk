@@ -18,6 +18,8 @@ final class SynkModel: ObservableObject {
     @Published private(set) var libraryMessage: String?
     @Published private(set) var fileProviderError: String?
     @Published private(set) var settingsMessage: String?
+    /// Whether the system has the File Provider domain, and whether it's being registered.
+    private var domainRegistered = false, registeringDomain = false
 
     private var engine: Engine?
     /// The engine being opened, so two callers that both find it closed
@@ -152,22 +154,22 @@ final class SynkModel: ObservableObject {
 
     // MARK: File Provider (decision 0011)
 
-    /// Registers the Synk domain with the File Provider system. The
-    /// system creates the disk location the domain is replicated into;
-    /// the extension serves its contents from the app group container.
-    /// Called once at startup; re-registering an existing domain just
-    /// updates its display name, and the "disk location already exists"
-    /// error is the expected outcome of that.
+    /// Registers the Synk domain with the File Provider system, once a
+    /// run. The system creates the disk location the domain is replicated
+    /// into; the extension serves its contents from the app group
+    /// container. Right after the app is installed the system may not find
+    /// the extension yet, so registering tries again for a while
+    /// (FileProviderModel.registerDomain), then signals the domain.
     func registerFileProviderDomain() {
-        NSFileProviderManager.add(FileProviderModel.fileProviderDomain()) { [weak self] error in
+        guard !domainRegistered, !registeringDomain else { return }
+        registeringDomain = true
+        FileProviderModel.registerDomain { [weak self] error in
             Task { @MainActor in
-                guard let error else { return }
-                let nsError = error as NSError
-                if nsError.domain == NSCocoaErrorDomain,
-                   nsError.code == 516 { // NSFileWriteFileExistsError: the domain's disk location already exists
-                    return
-                }
-                self?.fileProviderError = error.localizedDescription
+                guard let self else { return }
+                self.registeringDomain = false
+                self.domainRegistered = error == nil
+                self.fileProviderError = error?.localizedDescription
+                if error == nil { self.signalFileProviderChanges() }
             }
         }
     }
@@ -179,13 +181,13 @@ final class SynkModel: ObservableObject {
     /// extension computes the actual changes by diffing a persisted
     /// snapshot. iOS does not guarantee background execution, so the
     /// view is freshest while the app is open or has just been. The
-    /// signal goes to the app's own domain (FileProviderModel).
+    /// signal goes to the app's own domain (FileProviderModel), once the
+    /// app has registered it.
     func signalFileProviderChanges() {
+        guard domainRegistered else { return registerFileProviderDomain() }
         FileProviderModel.signalWorkingSet { [weak self] (error: Error?) in
             Task { @MainActor in
-                if let error {
-                    self?.fileProviderError = error.localizedDescription
-                }
+                self?.fileProviderError = error?.localizedDescription
             }
         }
     }
