@@ -73,6 +73,35 @@ func TestDeviceCloseWaitsForTheRelaysAnswer(t *testing.T) {
 	}
 }
 
+// The close frame goes out even when the write deadline has passed, as the
+// TLS session inside leaves it once its close_notify is out. Without it the
+// relay never heard the device leave, and Close waited out closeWait.
+func TestDeviceCloseSendsItsFramePastAWriteDeadline(t *testing.T) {
+	c, relaySide := pipeDevice(t)
+	heard := make(chan bool, 1)
+	go func() {
+		f, err := readFrame(relaySide, true)
+		heard <- err == nil && f.opcode == opClose
+		if err == nil {
+			_ = writeFrame(relaySide, opClose, f.payload, false)
+		}
+	}()
+	_ = c.SetWriteDeadline(time.Now())
+	start := time.Now()
+	_ = c.Close()
+	if took := time.Since(start); took >= closeWait {
+		t.Fatalf("Close took %v: the relay never got its close frame", took)
+	}
+	select {
+	case ok := <-heard:
+		if !ok {
+			t.Fatal("the relay got something other than a close frame")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the relay never got the close frame")
+	}
+}
+
 // A relay that never answers holds a device's Close for closeWait, no more.
 func TestDeviceCloseGivesUpOnASilentRelay(t *testing.T) {
 	c, relaySide := pipeDevice(t)
