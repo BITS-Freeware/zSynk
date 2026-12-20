@@ -104,6 +104,11 @@ xcodebuild -project Synk.xcodeproj -scheme Synk-iOS \
 	-destination "id=$UDID" test CODE_SIGN_IDENTITY=- \
 	-derivedDataPath .build/ios > "$LOG" 2>&1
 STATUS=$?
+# How long the system took to register the File Provider domain and to
+# answer its signal, as the test measured it.
+grep -h 'zsynk-timing: ' "$LOG" 2>/dev/null | sed 's/.*zsynk-timing: //' | tr -d '\r' | while IFS= read -r line; do
+	note "- $line"
+done
 if [ "$STATUS" -ne 0 ]; then
 	note "xcodebuild exited $STATUS — last 60 lines:"
 	dump "$LOG"
