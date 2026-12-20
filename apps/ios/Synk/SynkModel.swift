@@ -95,13 +95,13 @@ final class SynkModel: ObservableObject {
             return
         }
         guard engine == nil else { return }
-        let task = Task { await open() }
+        let task = Task { await openEngine() }
         opening = task
         await task.value
         opening = nil
     }
 
-    private func open() async {
+    private func openEngine() async {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
