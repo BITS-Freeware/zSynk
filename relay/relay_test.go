@@ -665,3 +665,22 @@ func TestARoomNameIsUsedAgainAfterASession(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+// A device that has the relay's answer to its close frame can dial the
+// same room again at once: the room it left is over, even if the relay
+// hasn't torn it down yet, so it gets a room of its own rather than 409.
+func TestTheRoomIsFreeOnceTheRelayAnswersAClose(t *testing.T) {
+	addr := startServer(t, 2*time.Second)
+	room := relay.RoomName("s", "a", "b", "notes")
+	for i := range 300 {
+		a, b := rawDial(t, addr, room), rawDial(t, addr, room)
+		code := make([]byte, 2)
+		binary.BigEndian.PutUint16(code, 1000)
+		a.send(0x8, code, true)
+		if op, _, err := a.recv(); err != nil || op != 0x8 {
+			t.Fatalf("session %d: the relay answered the close with %#x, %v", i, op, err)
+		}
+		a.conn.Close()
+		b.conn.Close()
+	}
+}
