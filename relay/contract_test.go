@@ -85,6 +85,25 @@ func relayContract(t *testing.T, url string) {
 		exchange(t, a, b, "after")
 	})
 
+	// A device that syncs again right after a session dials the same room
+	// at once, without reading until the relay hangs up. The room must be
+	// free by the time each end's Close returns.
+	t.Run("the room used again at once", func(t *testing.T) {
+		s := secret()
+		for i := range 100 {
+			a, b := dial(t, s), dial(t, s)
+			exchange(t, a, b, "hello")
+			exchange(t, b, a, "world")
+			if i%2 == 0 {
+				a.Close()
+				b.Close()
+			} else {
+				b.Close()
+				a.Close()
+			}
+		}
+	})
+
 	t.Run("the room used again", func(t *testing.T) {
 		s := secret()
 		for i := range 3 {
