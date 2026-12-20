@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -156,6 +157,69 @@ func TestUnusableIndexesFail(t *testing.T) {
 			waitForError(t, a, b, sent.want)
 		})
 	}
+}
+
+// The device that answers a session records it before it tells the
+// device that started it that the session is done. Once that device has
+// heard, this one's next look at the library finds the session recorded,
+// so it doesn't sync the library again for nothing.
+func TestAnsweredSessionsAreRecordedBeforeTheyEnd(t *testing.T) {
+	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+	must(t, Pair(a, b))
+	library(t, a, "notes")
+	library(t, b, "notes")
+	pa, _ := b.Peer(a.Device.DeviceID)
+	pb, _ := a.Peer(b.Device.DeviceID)
+
+	ca, cb := net.Pipe()
+	t.Cleanup(func() { _, _ = ca.Close(), cb.Close() })
+	held := &holdDone{Conn: ca, sent: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(held.release) })
+	t.Cleanup(release)
+	answered := make(chan error, 1)
+	go func() {
+		msg, err := transport.ReadMsg(ca)
+		if err == nil {
+			err = a.handleHello(held, pb, msg, true)
+		}
+		answered <- err
+	}()
+
+	if err := b.hello(cb, pa, "", "notes"); err != nil {
+		release()
+		_ = cb.Close()
+		t.Fatalf("B's side of the session failed: %v (A's: %v)", err, <-answered)
+	}
+	var recorded bool
+	select {
+	case <-held.sent:
+		locked(a, func() { _, recorded = a.synced[syncPair{b.Device.DeviceID, "notes"}] })
+	case err := <-answered:
+		t.Fatalf("A's side ended without saying the session was done: %v", err)
+	}
+	release()
+	must(t, <-answered)
+	if !recorded {
+		t.Fatal("A told B the session was done before A recorded it")
+	}
+}
+
+// holdDone is a connection that, once it has sent a "done" message,
+// holds its writer until release is closed.
+type holdDone struct {
+	net.Conn
+	sent    chan struct{}
+	release chan struct{}
+}
+
+func (c *holdDone) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	var m transport.Msg
+	if err == nil && json.Unmarshal(p, &m) == nil && m.Kind == transport.KindDone {
+		close(c.sent)
+		<-c.release
+	}
+	return n, err
 }
 
 // A session can take longer than idleTimeout in all, as long as data
