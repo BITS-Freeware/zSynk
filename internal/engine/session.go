@@ -291,7 +291,12 @@ func (n *Node) handleHello(c net.Conn, p config.Peer, msg transport.Msg, viaRela
 		return refuse(c, "library paused")
 	}
 	var gen uint64
-	defer func() { n.recordSync(p.DeviceID, msg.FolderID, gen, err) }()
+	recorded := false
+	defer func() {
+		if !recorded {
+			n.recordSync(p.DeviceID, msg.FolderID, gen, err)
+		}
+	}()
 	defer n.tasks.begin(Task{Library: msg.FolderID, Doing: Syncing, DeviceID: p.DeviceID})()
 	// A connection through the relay came from the relay, not from a
 	// network the peer can be dialed on; record only that the peer was
@@ -351,6 +356,11 @@ func (n *Node) handleHello(c net.Conn, p config.Peer, msg transport.Msg, viaRela
 		_ = refuse(c, "couldn't apply the changes")
 		return err
 	}
+	// This side's part is done. Record the session before saying so: the
+	// other device goes on as soon as it hears, and a sync started here
+	// after that must find the session recorded, or it repeats it.
+	n.recordSync(p.DeviceID, msg.FolderID, gen, nil)
+	recorded = true
 	return transport.WriteMsg(c, transport.Msg{Kind: transport.KindDone})
 }
 
