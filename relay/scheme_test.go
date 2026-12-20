@@ -24,7 +24,10 @@ func TestDialUsesTLSForAnySpellingOfWSS(t *testing.T) {
 		if err := ValidateRelayURL(scheme + "://" + addr); err != nil {
 			t.Fatalf("%s: %v", scheme, err)
 		}
-		c, err := Dial(scheme+"://"+addr, "", "s", "alice", "bob", "notes", 5*time.Second)
+		// Each spelling dials a room of its own. The relay frees a slot
+		// only once it notices the client left, so a third dial into one
+		// room could find it still full.
+		c, err := Dial(scheme+"://"+addr, "", "s", "alice", "bob", "notes-"+scheme, 5*time.Second)
 		if err != nil {
 			t.Fatalf("%s: %v", scheme, err)
 		}
