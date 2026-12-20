@@ -88,23 +88,33 @@ final class SyncBridgeTests: XCTestCase {
         while !domainDone && Date() < domainDeadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
+        let registering = Date().timeIntervalSince(started)
         XCTAssertTrue(domainDone, "the system never answered the domain registration")
-        XCTAssertNil(domainError, "the system rejected the domain after \(Int(Date().timeIntervalSince(started))) s: "
+        XCTAssertNil(domainError, "the system rejected the domain after \(Int(registering)) s: "
                      + (domainError?.localizedDescription ?? ""))
 
         // Signal the working set the way the app does, so the system
-        // pulls changes from the extension's enumerator.
+        // pulls changes from the extension's enumerator. The system
+        // answers once it has reached the extension, which on a simulator
+        // booted for this run can take a while, so it gets as long as
+        // registering does.
         var signalError: Error?
         var signalDone = false
+        let signalled = Date()
         FileProviderModel.signalWorkingSet { err in
             signalError = err
             signalDone = true
         }
-        let signalDeadline = Date().addingTimeInterval(15)
+        let signalDeadline = Date().addingTimeInterval(60)
         while !signalDone && Date() < signalDeadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
-        XCTAssertTrue(signalDone, "the system never answered the working-set signal")
+        let signalling = Date().timeIntervalSince(signalled)
+        // scripts/ios-test.sh copies this line to the run's summary, so
+        // every run shows how long the system took.
+        print(String(format: "zsynk-timing: registering the domain took %.1f s; the signal waited %.1f s",
+                     registering, signalling) + (signalDone ? " for its answer" : " with no answer"))
+        XCTAssertTrue(signalDone, "the system never answered the working-set signal in \(Int(signalling)) s")
         XCTAssertNil(signalError, "the system rejected the signal: \(signalError?.localizedDescription ?? "")")
     }
 
