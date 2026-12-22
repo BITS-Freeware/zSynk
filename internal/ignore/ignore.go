@@ -2,6 +2,7 @@ package ignore
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -12,10 +13,24 @@ type Matcher struct {
 }
 
 type pat struct {
-	raw      string
 	dirOnly  bool
 	neg      bool
-	segments []string
+	anchored bool // starts with "/", or is a path that ends with one
+	segments []segment
+}
+
+// segment is one part of a pattern, between slashes.
+type segment struct {
+	text    string
+	literal bool // no wildcards, so it matches only itself
+}
+
+func (s segment) match(name string) bool {
+	if s.literal {
+		return s.text == name
+	}
+	ok, err := path.Match(s.text, name)
+	return err == nil && ok
 }
 
 func Compile(patterns []string) *Matcher {
@@ -25,141 +40,106 @@ func Compile(patterns []string) *Matcher {
 		if raw == "" || strings.HasPrefix(raw, "#") {
 			continue
 		}
-		p := pat{raw: raw}
-		if strings.HasPrefix(raw, "!") {
-			p.neg = true
-			raw = raw[1:]
-		}
+		var p pat
+		raw, p.neg = strings.CutPrefix(raw, "!")
 		raw = strings.ReplaceAll(raw, "\\", "/")
-		if strings.HasSuffix(raw, "/") {
-			p.dirOnly = true
-			raw = strings.TrimSuffix(raw, "/")
+		raw, p.dirOnly = strings.CutSuffix(raw, "/")
+		raw, p.anchored = strings.CutPrefix(raw, "/")
+		if raw == "" {
+			continue // names nothing
 		}
-		p.segments = strings.Split(raw, "/")
+		for _, text := range strings.Split(raw, "/") {
+			p.segments = append(p.segments, segment{text, !strings.ContainsAny(text, "*?[")})
+		}
+		if p.dirOnly && len(p.segments) > 1 {
+			p.anchored = true
+		}
 		m.patterns = append(m.patterns, p)
 	}
 	return m
 }
 
+// Match reports whether rel is ignored: by the last pattern that matches
+// it, or because a folder above it is. The scan never looks into an ignored
+// folder, so a file in one has to be ignored too, whatever the patterns say
+// about the file itself; otherwise it reads as deleted.
 func (m *Matcher) Match(rel string, isDir bool) bool {
 	rel = strings.ReplaceAll(rel, "\\", "/")
 	rel = strings.TrimPrefix(rel, "./")
-	matched := false
-	for _, p := range m.patterns {
-		ok := false
-		if p.dirOnly {
-			ok = matchDir(p.segments, rel, isDir)
-		} else {
-			ok = matchPath(p.segments, rel)
-		}
-		if !ok {
-			continue
-		}
-		if p.neg {
-			matched = false
-		} else {
-			matched = true
+	parts := strings.Split(strings.TrimPrefix(rel, "/"), "/")
+	for n := 1; n < len(parts); n++ {
+		if m.match(parts[:n], true) {
+			return true
 		}
 	}
-	return matched
+	return m.match(parts, isDir)
 }
 
-// matchDir matches a pattern that ends in "/": the folder itself, when rel
-// is a folder, or anything inside it.
-func matchDir(pattern []string, rel string, isDir bool) bool {
-	parts := strings.Split(strings.TrimPrefix(rel, "/"), "/")
-	last := len(parts) - 1
-	if len(pattern) == 1 && pattern[0] != "" {
-		// "node_modules/" matches a folder with that name at any depth.
-		for i, part := range parts {
-			if (i < last || isDir) && matchGlob(pattern[0], part) {
+// match reports what the last pattern that matches the path says, leaving
+// out the folders above it.
+func (m *Matcher) match(parts []string, isDir bool) bool {
+	for _, p := range slices.Backward(m.patterns) {
+		if p.match(parts, isDir) {
+			return !p.neg
+		}
+	}
+	return false
+}
+
+func (p pat) match(parts []string, isDir bool) bool {
+	if p.dirOnly && !isDir {
+		parts = parts[:len(parts)-1] // only the folders above it can match
+	}
+	if len(p.segments) == 1 && !p.anchored {
+		// "*.tmp" and "node_modules/" match at any depth, with all that's
+		// inside.
+		return slices.ContainsFunc(parts, p.segments[0].match)
+	}
+	if p.dirOnly {
+		// The folder itself, or anything inside it.
+		for n := 1; n <= len(parts); n++ {
+			if matchExact(p.segments, parts[:n]) {
 				return true
 			}
 		}
 		return false
 	}
-	pat := pattern
-	if len(pat) > 0 && pat[0] == "" {
-		pat = pat[1:]
+	if p.anchored {
+		return matchExact(p.segments, parts)
 	}
-	if len(parts) < len(pat) || len(parts) == len(pat) && !isDir {
-		return false
-	}
-	for i := range pat {
-		if !matchGlob(pat[i], parts[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func matchPath(pattern []string, rel string) bool {
-	if len(pattern) == 1 && pattern[0] != "" {
-		return matchAnywhere(pattern[0], rel)
-	}
-	name := strings.TrimPrefix(rel, "/")
-	parts := strings.Split(name, "/")
-	if pattern[0] == "" {
-		return matchExact(pattern[1:], parts)
-	}
-	return matchAnywhereSegments(pattern, parts)
-}
-
-func matchAnywhere(glob, rel string) bool {
-	if matchGlob(glob, path.Base(rel)) {
-		return true
-	}
-	for _, part := range strings.Split(rel, "/") {
-		if matchGlob(glob, part) {
-			return true
-		}
-	}
-	ok, err := path.Match(glob, rel)
-	return err == nil && ok
-}
-
-func matchAnywhereSegments(pattern, parts []string) bool {
-	for i := 0; i <= len(parts); i++ {
-		if matchExact(pattern, parts[i:]) {
+	for i := range parts {
+		if matchExact(p.segments, parts[i:]) {
 			return true
 		}
 	}
 	return false
 }
 
-func matchExact(pattern, parts []string) bool {
+// matchExact reports whether pattern matches all of parts. "**" stands for
+// any number of parts, none included. Only the last "**" seen ever needs to
+// take in more, so the work is bounded by the two lengths multiplied.
+func matchExact(pattern []segment, parts []string) bool {
 	i, j := 0, 0
-	for i < len(pattern) {
-		if pattern[i] == "**" {
-			if i == len(pattern)-1 {
-				return true
-			}
-			for j <= len(parts) {
-				if matchExact(pattern[i+1:], parts[j:]) {
-					return true
-				}
-				j++
-			}
+	star, from := -1, 0 // the last "**", and the first part after it
+	for j < len(parts) {
+		switch {
+		case i < len(pattern) && pattern[i].text == "**":
+			star, from = i, j
+			i++
+		case i < len(pattern) && pattern[i].match(parts[j]):
+			i++
+			j++
+		case star >= 0:
+			from++
+			i, j = star+1, from
+		default:
 			return false
 		}
-		if j >= len(parts) {
-			return false
-		}
-		if !matchGlob(pattern[i], parts[j]) {
-			return false
-		}
+	}
+	for i < len(pattern) && pattern[i].text == "**" {
 		i++
-		j++
 	}
-	return j == len(parts)
-}
-
-func matchGlob(pattern, name string) bool {
-	if pattern == "*" {
-		return true
-	}
-	ok, err := path.Match(pattern, name)
-	return err == nil && ok
+	return i == len(pattern)
 }
 
 // GlobalPatterns are always excluded from libraries.
