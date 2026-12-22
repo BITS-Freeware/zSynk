@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -158,18 +159,91 @@ func TestUnusableIndexesFail(t *testing.T) {
 	}
 }
 
+// The device that answers a session records it before it tells the
+// device that started it that the session is done. Once that device has
+// heard, this one's next look at the library finds the session recorded,
+// so it doesn't sync the library again for nothing.
+func TestAnsweredSessionsAreRecordedBeforeTheyEnd(t *testing.T) {
+	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+	must(t, Pair(a, b))
+	library(t, a, "notes")
+	library(t, b, "notes")
+	pa, _ := b.Peer(a.Device.DeviceID)
+	pb, _ := a.Peer(b.Device.DeviceID)
+
+	ca, cb := net.Pipe()
+	t.Cleanup(func() { _, _ = ca.Close(), cb.Close() })
+	held := &holdDone{Conn: ca, sent: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(held.release) })
+	t.Cleanup(release)
+	answered := make(chan error, 1)
+	go func() {
+		msg, err := transport.ReadMsg(ca)
+		if err == nil {
+			err = a.handleHello(held, pb, msg, true)
+		}
+		answered <- err
+	}()
+
+	if err := b.hello(cb, pa, "", "notes"); err != nil {
+		release()
+		_ = cb.Close()
+		t.Fatalf("B's side of the session failed: %v (A's: %v)", err, <-answered)
+	}
+	var recorded bool
+	select {
+	case <-held.sent:
+		locked(a, func() { _, recorded = a.synced[syncPair{b.Device.DeviceID, "notes"}] })
+	case err := <-answered:
+		t.Fatalf("A's side ended without saying the session was done: %v", err)
+	}
+	release()
+	must(t, <-answered)
+	if !recorded {
+		t.Fatal("A told B the session was done before A recorded it")
+	}
+}
+
+// holdDone is a connection that, once it has sent a "done" message,
+// holds its writer until release is closed.
+type holdDone struct {
+	net.Conn
+	sent    chan struct{}
+	release chan struct{}
+}
+
+func (c *holdDone) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	var m transport.Msg
+	if err == nil && json.Unmarshal(p, &m) == nil && m.Kind == transport.KindDone {
+		close(c.sent)
+		<-c.release
+	}
+	return n, err
+}
+
 // A session can take longer than idleTimeout in all, as long as data
 // keeps moving.
+//
+// Between messages each device does its own work, such as scanning the
+// library and saving its config, and the other device waits for it. A
+// pause there longer than idleTimeout, from a busy test machine, reads as
+// a device that stopped responding, so the timeout here leaves a second
+// for it: at 300 ms, a pause on the dialer's side before it had sent its
+// index and want list ended the session on a macOS runner.
 func TestSlowSessionsFinish(t *testing.T) {
 	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
-	a.idleTimeout, b.idleTimeout = 300*time.Millisecond, 300*time.Millisecond
+	a.idleTimeout, b.idleTimeout = time.Second, time.Second
 	must(t, Pair(a, b))
 	dirA, dirB := library(t, a, "notes"), library(t, b, "notes")
 	content := strings.Repeat("v", 2<<20)
 	writeFile(t, dirA, "talk.mov", content)
+	// The connection in the middle passes at most 32 KiB at a time, so the
+	// 2 MiB take at least 64 steps of 40 ms: over 2.5 s, more than twice
+	// the timeout, with no step anywhere near it.
 	slow := mitm(t, listen(t, a), func(up bool, _ int64, _ []byte) {
 		if !up {
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(40 * time.Millisecond)
 		}
 	})
 	start := time.Now()

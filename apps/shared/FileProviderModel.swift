@@ -23,6 +23,77 @@ enum FileProviderModel {
     static let domain = NSFileProviderDomainIdentifier("synk")
     static let rootID = "synk"
 
+    /// The domain the app registers. Files shows its display name as the
+    /// location's name.
+    static func fileProviderDomain() -> NSFileProviderDomain {
+        NSFileProviderDomain(identifier: domain, displayName: "Synk")
+    }
+
+    /// Asks the system to pull changes from the extension's working-set
+    /// enumerator. The signal goes to the manager of the app's own domain:
+    /// `NSFileProviderManager.default` is the system's default domain, not
+    /// the one the app registered, so a signal there doesn't reach this
+    /// extension's working set.
+    static func signalWorkingSet(completion: @escaping (Error?) -> Void) {
+        guard let manager = NSFileProviderManager(for: fileProviderDomain()) else {
+            completion(NSError(domain: NSFileProviderErrorDomain, code: FPErrorCode.providerNotFound,
+                               userInfo: [NSLocalizedDescriptionKey: Messages.notRegistered]))
+            return
+        }
+        manager.signalEnumerator(for: .workingSet, completionHandler: completion)
+    }
+
+    // MARK: Registering the domain
+
+    /// How long registering waits before each new try while the system
+    /// can't find the extension: longer each time, about half a minute in
+    /// all.
+    static let registrationRetryDelays: [TimeInterval] = [0.5, 1, 2, 4, 8, 8, 8]
+
+    /// Registers the domain through `add`, the system's
+    /// `NSFileProviderManager.add`, and calls `completion` with nil once the
+    /// system has it, or with the error that ended the tries.
+    ///
+    /// Right after the app is installed, the system may not have found the
+    /// extension yet, and answers that there's no provider. While that's
+    /// the answer, registering waits the next of `retryDelays`, through
+    /// `after`, and tries again. Any other error ends the tries at once.
+    /// The app passes the system's calls; tests pass their own.
+    static func registerDomain(retryDelays: [TimeInterval],
+                               add: @escaping (@escaping (Error?) -> Void) -> Void,
+                               after: @escaping (TimeInterval, @escaping () -> Void) -> Void,
+                               completion: @escaping (Error?) -> Void) {
+        add { error in
+            if FileProviderModel.isRegistered(error) {
+                completion(nil)
+            } else if FileProviderModel.isProviderNotFound(error), let delay = retryDelays.first {
+                after(delay) {
+                    FileProviderModel.registerDomain(retryDelays: Array(retryDelays.dropFirst()),
+                                                     add: add, after: after, completion: completion)
+                }
+            } else {
+                completion(error)
+            }
+        }
+    }
+
+    /// Whether the system's answer to registering the domain means it's
+    /// registered: no error, or the error that registering a domain the
+    /// system already has gives, that its disk location already exists
+    /// (NSFileWriteFileExistsError).
+    static func isRegistered(_ error: Error?) -> Bool {
+        guard let error else { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSCocoaErrorDomain && nsError.code == 516
+    }
+
+    /// Whether the system answered that it can't find the extension.
+    static func isProviderNotFound(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        let nsError = error as NSError
+        return nsError.domain == NSFileProviderErrorDomain && nsError.code == FPErrorCode.providerNotFound
+    }
+
     /// Where the engine syncs the libraries: the app group container's
     /// `Documents` when the group is available, otherwise the app's own
     /// `Documents` (the old Files exposure keeps working, and the File
@@ -254,6 +325,8 @@ enum FileProviderModel {
             "Synk libraries are managed by the Synk app and can't be changed from Files."
         static let deletionRejected =
             "Synk libraries are managed by the Synk app and can't be removed from Files."
+        static let notRegistered =
+            "Synk's location in Files isn't set up yet. Open the Synk app to set it up."
     }
 
     /// The File Provider error codes (NSFileProviderErrorDomain). The
@@ -263,6 +336,7 @@ enum FileProviderModel {
         static let noSuchItem = -1005
         static let deletionRejected = -1006
         static let cannotSynchronize = -2005
+        static let providerNotFound = -2001
     }
 
     static func notFoundError(_ id: NSFileProviderItemIdentifier) -> NSError {

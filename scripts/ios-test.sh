@@ -99,14 +99,37 @@ fi
 WAS_BOOTED=$(xcrun simctl list devices 2>/dev/null | awk -F'[()]' -v u="$UDID" 'index($0,u) && /Booted/{print "y"; exit}')
 note "### tests on iOS simulator $UDID (was booted before: ${WAS_BOOTED:-no})"
 
+# Boot the simulator, and wait until it has finished, before xcodebuild
+# installs the app. Left to xcodebuild, the install can land while the
+# system's services are still starting, which is the likely reason the
+# system sometimes answered "no provider" for the File Provider extension
+# for as long as the test asked.
+if ! xcrun simctl bootstatus "$UDID" -b > .build/ios-boot.log 2>&1; then
+	note "the simulator didn't finish booting"
+	dump .build/ios-boot.log
+	if [ -z "$WAS_BOOTED" ]; then
+		xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
+	fi
+	exit 1
+fi
+
 LOG=.build/ios-test-output.log
 xcodebuild -project Synk.xcodeproj -scheme Synk-iOS \
 	-destination "id=$UDID" test CODE_SIGN_IDENTITY=- \
 	-derivedDataPath .build/ios > "$LOG" 2>&1
 STATUS=$?
+# How long the system took to register the File Provider domain and to
+# answer its signal, as the test measured it.
+grep -h 'zsynk-timing: ' "$LOG" 2>/dev/null | sed 's/.*zsynk-timing: //' | tr -d '\r' | while IFS= read -r line; do
+	note "- $line"
+done
 if [ "$STATUS" -ne 0 ]; then
 	note "xcodebuild exited $STATUS — last 60 lines:"
 	dump "$LOG"
+	# Whether the system knows the File Provider extension, for a run in
+	# which it answered that there was no provider.
+	FP=$(xcrun simctl spawn "$UDID" pluginkit -m -A -v -i com.bristleconeit.zsynk.fileprovider 2>&1 | tr '\n' ' ' | cut -c1-400)
+	note "- pluginkit on the simulator: ${FP:-nothing}"
 else
 	note "ok"
 fi

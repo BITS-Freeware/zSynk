@@ -2,7 +2,7 @@ module github.com/BITS-Freeware/zSynk
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	golang.org/x/crypto v0.59.0 // indirect

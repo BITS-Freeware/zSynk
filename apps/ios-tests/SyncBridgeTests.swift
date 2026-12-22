@@ -74,41 +74,47 @@ final class SyncBridgeTests: XCTestCase {
         XCTAssertTrue(snapshot.contains { $0.id == "synk/\(FileProviderModel.encode(library.lastPathComponent))" },
                       "the fixture library isn't in the snapshot: \(snapshot.map(\.id))")
 
-        // Register the domain. Re-registering an existing domain is
-        // expected (the disk location already exists), so only a real
-        // error is a failure.
+        // Register the domain the way the app does. On a simulator booted
+        // for this run, the system may not have found the extension yet
+        // when the tests start; registering tries again for a while.
         var domainError: Error?
         var domainDone = false
-        NSFileProviderManager.add(
-            NSFileProviderDomain(identifier: FileProviderModel.domain, displayName: "Synk")) { err in
+        let started = Date()
+        FileProviderModel.registerDomain { err in
             domainError = err
             domainDone = true
         }
-        let domainDeadline = Date().addingTimeInterval(15)
+        let domainDeadline = Date().addingTimeInterval(60)
         while !domainDone && Date() < domainDeadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
+        let registering = Date().timeIntervalSince(started)
         XCTAssertTrue(domainDone, "the system never answered the domain registration")
-        if let err = domainError as? NSError,
-           err.domain == NSCocoaErrorDomain, err.code == 516 { // NSFileWriteFileExistsError
-            // Expected on a re-run; the domain is already registered.
-        } else {
-            XCTAssertNil(domainError, "the system rejected the domain: \(domainError?.localizedDescription ?? "")")
-        }
+        XCTAssertNil(domainError, "the system rejected the domain after \(Int(registering)) s: "
+                     + (domainError?.localizedDescription ?? ""))
 
-        // Signal the working set so the system pulls changes from the
-        // extension's enumerator.
+        // Signal the working set the way the app does, so the system
+        // pulls changes from the extension's enumerator. The system
+        // answers once it has reached the extension, which on a simulator
+        // booted for this run can take a while, so it gets as long as
+        // registering does.
         var signalError: Error?
         var signalDone = false
-        NSFileProviderManager.default.signalEnumerator(for: .workingSet) { err in
+        let signalled = Date()
+        FileProviderModel.signalWorkingSet { err in
             signalError = err
             signalDone = true
         }
-        let signalDeadline = Date().addingTimeInterval(15)
+        let signalDeadline = Date().addingTimeInterval(60)
         while !signalDone && Date() < signalDeadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
-        XCTAssertTrue(signalDone, "the system never answered the working-set signal")
+        let signalling = Date().timeIntervalSince(signalled)
+        // scripts/ios-test.sh copies this line to the run's summary, so
+        // every run shows how long the system took.
+        print(String(format: "zsynk-timing: registering the domain took %.1f s; the signal waited %.1f s",
+                     registering, signalling) + (signalDone ? " for its answer" : " with no answer"))
+        XCTAssertTrue(signalDone, "the system never answered the working-set signal in \(Int(signalling)) s")
         XCTAssertNil(signalError, "the system rejected the signal: \(signalError?.localizedDescription ?? "")")
     }
 
