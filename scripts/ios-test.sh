@@ -130,6 +130,17 @@ if [ "$STATUS" -ne 0 ]; then
 	# which it answered that there was no provider.
 	FP=$(xcrun simctl spawn "$UDID" pluginkit -m -A -v -i com.bristleconeit.zsynk.fileprovider 2>&1 | tr '\n' ' ' | cut -c1-400)
 	note "- pluginkit on the simulator: ${FP:-nothing}"
+	# What the system's File Provider service said meanwhile. pluginkit has
+	# listed the extension in a run where the service found no provider for
+	# half a minute, so only its own log can say why.
+	if grep -q 'NSFileProviderErrorDomain' "$LOG"; then
+		FPLOG=.build/ios-fileprovider.log
+		xcrun simctl spawn "$UDID" log show --last 5m --info --debug --style compact \
+			--predicate 'process == "fileproviderd" OR (process == "pkd" AND eventMessage CONTAINS "zsynk")' \
+			> "$FPLOG" 2>&1 || true
+		note "- the File Provider service logged $(wc -l < "$FPLOG" | tr -d ' ') lines; those about zSynk, and errors:"
+		grep -i -E 'zsynk|provider.*not found|-2014|-2001| E  *fileproviderd' "$FPLOG" | cut -c1-400 | head -150
+	fi
 else
 	note "ok"
 fi
