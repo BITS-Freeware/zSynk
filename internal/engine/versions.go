@@ -107,31 +107,43 @@ func (n *Node) RestoreVersion(id, rel, version string) (vault.Version, error) {
 func (n *Node) storeVersion(ver vault.Version, content string) (reconcile.Op, error) {
 	op := reconcile.Op{Kind: reconcile.OpSet, Path: ver.Path, KindFile: reconcile.Kind(ver.Kind)}
 	var err error
+	// legacy is the hash the package's manifest had before manifests
+	// listed empty folders and links; a version kept then carries it.
+	var legacy string
 	switch op.KindFile {
 	case reconcile.KindFile:
 		op.Hash, op.Size, err = n.Store.PutFile(content)
 	case reconcile.KindPackage:
-		err = n.storePackage(content, &op)
+		legacy, err = n.storePackage(content, &op)
 	default:
 		err = fmt.Errorf("engine: version %s of %s is a %q", ver.ID, ver.Path, ver.Kind)
 	}
-	if err == nil && op.Hash != ver.Hash {
+	if err == nil && op.Hash != ver.Hash && (legacy == "" || legacy != ver.Hash) {
 		err = fmt.Errorf("%w: version %s of %s", ErrDamagedVersion, ver.ID, ver.Path)
 	}
 	return op, err
 }
 
 // storePackage puts the package in dir in the store, as the scanner would,
-// and fills in op's content.
-func (n *Node) storePackage(dir string, op *reconcile.Op) error {
+// and fills in op's content. When the package has empty folders or links,
+// it also returns the hash its manifest would have without them.
+func (n *Node) storePackage(dir string, op *reconcile.Op) (legacy string, err error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer r.Close()
 	man, raw, err := packages.BuildManifestFS(r.FS(), ignore.Compile(ignore.GlobalPatterns()))
 	if err != nil {
-		return err
+		return "", err
+	}
+	if len(man.Dirs) > 0 || len(man.Links) > 0 {
+		old := packages.Manifest{Kind: man.Kind, Files: man.Files}
+		oldRaw, err := packages.Canonical(&old)
+		if err != nil {
+			return "", err
+		}
+		legacy = packages.HashManifest(oldRaw)
 	}
 	for _, f := range man.Files {
 		op.Size += f.Size
@@ -140,17 +152,17 @@ func (n *Node) storePackage(dir string, op *reconcile.Op) error {
 		}
 		part, err := r.Open(f.RelPath)
 		if err != nil {
-			return err
+			return "", err
 		}
 		h, _, err := n.Store.PutReader(part)
 		_ = part.Close()
 		if err != nil {
-			return err
+			return "", err
 		}
 		if h != f.Hash {
-			return fmt.Errorf("%w: %s changed as it was read", ErrDamagedVersion, f.RelPath)
+			return "", fmt.Errorf("%w: %s changed as it was read", ErrDamagedVersion, f.RelPath)
 		}
 	}
 	op.Hash, err = n.Store.Put(raw)
-	return err
+	return legacy, err
 }

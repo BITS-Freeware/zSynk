@@ -10,6 +10,7 @@ import (
 	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 	"github.com/BITS-Freeware/zSynk/internal/blob"
 	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
+	"github.com/BITS-Freeware/zSynk/internal/packages"
 )
 
 // A scan reads only files that changed since the last one. Each case plants
@@ -175,5 +176,46 @@ func TestCacheReusesUnchangedPackages(t *testing.T) {
 	write(t, root, "Doc.pages/Data/a.png", "png, edited")
 	if got := scanned(); got.Hash == first.Hash || got.Size != first.Size+8 {
 		t.Fatalf("a package with an edited part scanned as %+v", got)
+	}
+}
+
+// A package's manifest came to list its empty folders and links. A cache
+// entry written before then holds the manifest without them; reusing it
+// would keep the old hash, which apply's check of the package on disk no
+// longer matches, so updates to the package would wait for ever.
+func TestCachedPackagesFromBeforeFoldersAndLinksAreReadAgain(t *testing.T) {
+	root := library(t)
+	write(t, root, "Novel.scriv/Files/chapter.rtf", "chapter")
+	must(t, os.MkdirAll(filepath.Join(root, "Novel.scriv", "Snapshots"), 0o700))
+	real, err := filepath.EvalSymlinks(root)
+	must(t, err)
+	pkg := filepath.Join(real, "Novel.scriv")
+	r, err := os.OpenRoot(pkg)
+	must(t, err)
+	defer r.Close()
+	old := &scanner{pkgIgnore: Ignorer(nil)}
+	sig, _, _, err := old.inspect(r.FS())
+	must(t, err)
+	man, raw, err := packages.BuildManifest(pkg, Ignorer(nil))
+	must(t, err)
+	legacy := *man
+	legacy.Dirs, legacy.Links = nil, nil
+	legacyRaw, err := packages.Canonical(&legacy)
+	must(t, err)
+
+	// The store holds what the old scan stored, so the entry is usable.
+	store, err := blob.New(t.TempDir(), nil)
+	must(t, err)
+	_, err = store.Put(legacyRaw)
+	must(t, err)
+	_, err = store.Put([]byte("chapter"))
+	must(t, err)
+	cache := &Cache{Root: real, Entries: map[string]Cached{"Novel.scriv": {
+		Tree: atomicfile.HashBytes([]byte(sig)), Hash: packages.HashManifest(legacyRaw), Size: 7, Parts: []string{man.Files[0].Hash},
+	}}}
+	res, err := Library(root, Options{Cache: cache}, store)
+	must(t, err)
+	if got := items(res)["Novel.scriv"].Hash; got != packages.HashManifest(raw) {
+		t.Fatalf("the package scanned as %s; want %s, the manifest with its empty folder", got, packages.HashManifest(raw))
 	}
 }

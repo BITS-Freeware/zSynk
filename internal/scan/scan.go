@@ -329,6 +329,11 @@ func (s *scanner) pkg(abs, rel string) {
 	}
 }
 
+// manifestFormat is part of a package's cached tree, so a cache entry
+// written before manifests listed empty folders and links isn't reused:
+// its hash is of the older manifest.
+const manifestFormat = "manifest with folders and links\n"
+
 func (s *scanner) capturePackage(abs, rel string) (reconcile.ScanItem, bool, error) {
 	r, err := os.OpenRoot(abs)
 	if err != nil {
@@ -343,7 +348,7 @@ func (s *scanner) capturePackage(abs, rel string) (reconcile.ScanItem, bool, err
 	if age := time.Since(newest); age < s.opts.Settle && age > -s.opts.Settle {
 		return reconcile.ScanItem{}, true, nil
 	}
-	tree := atomicfile.HashBytes([]byte(before))
+	tree := atomicfile.HashBytes([]byte(manifestFormat + before))
 	if c, ok := s.reuse(rel, func(c Cached) bool { return c.Tree == tree }); ok {
 		return reconcile.ScanItem{Path: rel, Kind: reconcile.KindPackage, Hash: c.Hash, Size: c.Size, Parts: c.Parts, MTime: mtime}, false, nil
 	}

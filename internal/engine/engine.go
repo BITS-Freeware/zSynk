@@ -822,6 +822,11 @@ type Status struct {
 type LibraryState struct {
 	config.Library
 	Files int `json:"files"`
+	// Entries counts every path the library's index holds, and Deleted
+	// those that are deletes it remembers. Deletes are never forgotten
+	// (decision 0025), and a peer reads at most MaxIndexEntries paths.
+	Entries int `json:"entries"`
+	Deleted int `json:"deleted"`
 	// Placeholders are files whose content is in iCloud, not on this
 	// device, so they don't sync until they're downloaded.
 	Placeholders []string `json:"placeholders,omitempty"`
@@ -905,8 +910,12 @@ func (n *Node) Status() Status {
 			ls.Devices = append(ls.Devices, d)
 		}
 		if idx := n.indexes[l.ID]; idx != nil {
+			ls.Entries = len(idx.Entries)
 			for _, e := range idx.Entries {
-				if !e.Deleted && !e.Incomplete {
+				switch {
+				case e.Deleted:
+					ls.Deleted++
+				case !e.Incomplete:
 					ls.Files++
 				}
 			}
