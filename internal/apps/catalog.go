@@ -62,8 +62,8 @@ func Catalog() []Preset {
 				"~/Documents/Obsidian",
 				"~/Obsidian",
 			},
-			Hint:    "Pick a vault folder. If it currently lives in iCloud, Synk will offer to move it to a local folder it owns — iCloud placeholders are refused, never treated as deletes.",
-			IOSHint: "On iPhone/iPad, open the vault from Files → On My iPhone → Synk → Obsidian.",
+			Hint:    "Pick a vault folder. A vault in iCloud Drive is refused: move it to a local folder first, then pick that. iCloud placeholders are never treated as deletes.",
+			IOSHint: "On iPhone and iPad, read the vault in Files → Synk → Obsidian. The phone is read-only for now: edits made there don't sync back.",
 			Warning: "Do not leave the vault in iCloud Drive while Synk is syncing it.",
 		},
 		{
@@ -81,7 +81,7 @@ func Catalog() []Preset {
 			},
 			Ignore:  []string{"index.db", "*.icloud"},
 			Hint:    "Local iA Writer libraries sync in place. If you still use iCloud, move the library to On My Mac first.",
-			IOSHint: "Add the Synk location in iA Writer’s Organizer → Locations.",
+			IOSHint: "On iPhone and iPad, read the files in Files → Synk → iA Writer. The phone is read-only for now: edits made there don't sync back.",
 		},
 		{
 			ID:          "ulysses-local",
@@ -96,7 +96,7 @@ func Catalog() []Preset {
 			},
 			Hint:    "Only the local (On My Mac) library is supported. Ulysses External Folders are even better — add them as a custom folder.",
 			Warning: "Quit Ulysses before the first sync. Sheet filenames are hashes; Synk still copies them intact.",
-			IOSHint: "Enable Ulysses’ local library, or keep sheets in an External Folder that Synk owns.",
+			IOSHint: "On iPhone and iPad, the synced files are in Files → Synk. The phone is read-only for now: edits made there don't sync back.",
 		},
 		{
 			ID:          "pages",
@@ -111,7 +111,7 @@ func Catalog() []Preset {
 				"~/Documents/Pages",
 			},
 			Hint:    "Save or move documents into Synk’s Pages folder. Packages are copied as one unit so they never tear.",
-			IOSHint: "Open files from Files → Synk → Pages, or use Open in Pages.",
+			IOSHint: "On iPhone and iPad, open the documents from Files → Synk → Pages. The phone is read-only for now: edits made there don't sync back.",
 			Warning: "Avoid syncing the iCloud Pages container. Apple’s package format corrupts if files inside are updated independently.",
 		},
 		{
@@ -127,7 +127,7 @@ func Catalog() []Preset {
 				"~/Documents/Keynote",
 			},
 			Hint:    "Keep presentations in Synk’s Keynote folder. Large media is content-addressed and only sent once.",
-			IOSHint: "Files → Synk → Keynote.",
+			IOSHint: "On iPhone and iPad, open the presentations from Files → Synk → Keynote. The phone is read-only for now: edits made there don't sync back.",
 			Warning: "Close the presentation before expecting a sync; Synk waits until the package is idle.",
 		},
 		{
@@ -143,7 +143,7 @@ func Catalog() []Preset {
 				"~/Documents/Numbers",
 			},
 			Hint:    "Keep spreadsheets in Synk’s Numbers folder.",
-			IOSHint: "Files → Synk → Numbers.",
+			IOSHint: "On iPhone and iPad, open the spreadsheets from Files → Synk → Numbers. The phone is read-only for now: edits made there don't sync back.",
 		},
 		{
 			ID:        "logseq",
