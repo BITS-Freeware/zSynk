@@ -159,9 +159,17 @@ func open(dataDir, deviceName string) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.DeviceName == "" {
-		cfg.DeviceName = deviceName
+	switch {
+	case cfg.DeviceName == "":
+		cfg.DeviceName = dev.Name
 		_ = config.Save(dataDir, cfg)
+	case cfg.DeviceName != dev.Name:
+		// A rename through an older daemon reached only the config; the
+		// identity file's name is the one status and pairing use.
+		dev.Name = cfg.DeviceName
+		if err := identity.Save(dataDir, dev); err != nil {
+			return nil, err
+		}
 	}
 	v, vaultKey, err := openVault(dataDir)
 	if err != nil {
@@ -733,10 +741,10 @@ func (n *Node) ensurePackageParts(manifestHash string, get func(string) ([]byte,
 // Pair makes a and b trust each other without a network.
 func Pair(a, b *Node) error {
 	now := time.Now().UTC()
-	if err := a.addPeer(config.Peer{DeviceID: b.Device.DeviceID, Name: b.Device.Name, PublicKey: b.Device.PublicKey, PairedAt: now}); err != nil {
+	if err := a.addPeer(config.Peer{DeviceID: b.Device.DeviceID, Name: b.DeviceName(), PublicKey: b.Device.PublicKey, PairedAt: now}); err != nil {
 		return err
 	}
-	return b.addPeer(config.Peer{DeviceID: a.Device.DeviceID, Name: a.Device.Name, PublicKey: a.Device.PublicKey, PairedAt: now})
+	return b.addPeer(config.Peer{DeviceID: a.Device.DeviceID, Name: a.DeviceName(), PublicKey: a.Device.PublicKey, PairedAt: now})
 }
 
 func (n *Node) addPeer(p config.Peer) error {

@@ -59,19 +59,13 @@ struct RootView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                Section("Paired devices") {
-                    if let peers = model.status?.peers, !peers.isEmpty {
-                        ForEach(peers) { peer in
-                            Label(peer.name, systemImage: "laptopcomputer.and.iphone")
-                        }
-                    } else {
-                        Text("No devices yet. Pair with a Mac below.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                PeersSection()
                 LibrariesSection()
                 AddLibrarySection()
                 PairSection()
+                Section {
+                    NavigationLink("Settings") { SettingsView() }
+                }
                 if let error = model.error {
                     Section("Problems") {
                         Label(error, systemImage: "exclamationmark.octagon")
@@ -108,18 +102,26 @@ struct LibrariesSection: View {
         Section("Libraries") {
             if let libraries = model.status?.libraries, !libraries.isEmpty {
                 ForEach(libraries) { library in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Label(library.label, systemImage: "folder")
-                            Spacer()
-                            if library.paused {
-                                Text("Paused").font(.caption2).foregroundStyle(.secondary)
+                    NavigationLink {
+                        LibraryView(libraryID: library.id)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Label(library.label, systemImage: "folder")
+                                Spacer()
+                                if library.paused {
+                                    Text("Paused").font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
-                        }
-                        Text((library.path as NSString).lastPathComponent)
-                            .font(.caption2).foregroundStyle(.secondary)
-                        if let error = library.error {
-                            Text(error).font(.caption2).foregroundStyle(.red)
+                            Text((library.path as NSString).lastPathComponent)
+                                .font(.caption2).foregroundStyle(.secondary)
+                            if let held = library.heldDeletes, !held.isEmpty {
+                                Text("\(held.count) deletes held until you decide")
+                                    .font(.caption2).foregroundStyle(.orange)
+                            }
+                            if let error = library.error {
+                                Text(error).font(.caption2).foregroundStyle(.red)
+                            }
                         }
                     }
                     .swipeActions(edge: .trailing) {
