@@ -406,19 +406,15 @@ func (n *Node) serveWants(c io.ReadWriter, sent *reconcile.Index) error {
 }
 
 // sendBlobAt sends a blob from the store, from off bytes in if the peer
-// holds the first off bytes staged. A blob found to be corrupt is
-// removed, so the next scan stores the file's content again.
+// holds the first off bytes staged. The store drops a blob found to be
+// corrupt, so the next scan stores the file's content again.
 func (n *Node) sendBlobAt(w io.Writer, hash string, off int64) error {
 	src, size, err := n.Store.Open(hash)
 	if err != nil {
 		return err
 	}
-	err = sendBlobFrom(w, src, hash, size, off)
-	_ = src.Close()
-	if errors.Is(err, blob.ErrCorrupt) {
-		_ = n.Store.Remove(hash)
-	}
-	return err
+	defer src.Close()
+	return sendBlobFrom(w, src, hash, size, off)
 }
 
 // sendBlobFrom sends size-off bytes of src, which holds the blob's whole

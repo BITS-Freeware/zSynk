@@ -353,6 +353,32 @@ func TestCorruptContentHeals(t *testing.T) {
 	wantFile(t, dirB, "a.md", "original")
 }
 
+// Content that's damaged on the device that needs it, after it arrived and
+// before it was applied, is asked for again. It used to count as there, so
+// every later sync skipped it and then failed to apply it.
+func TestCorruptReceivedContentHeals(t *testing.T) {
+	for name, damaged := range map[string]string{"changed": "tampered", "short": "orig"} {
+		t.Run(name, func(t *testing.T) {
+			a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+			must(t, Pair(a, b))
+			addrA := listen(t, a)
+			dirA, dirB := library(t, a, "notes"), library(t, b, "notes")
+			writeFile(t, dirA, "a.md", "original")
+			writeFile(t, dirA, "Talk.key/Data/part", "original")
+			h := atomicfile.HashBytes([]byte("original"))
+			_, err := b.Store.Put([]byte("original"))
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(b.Store.Root, "objects", h[:2], h[2:4], h), []byte(damaged), 0o600))
+			if err := b.SyncWith(addrA, "notes"); err == nil {
+				t.Fatal("B applied content that was damaged in its store")
+			}
+			must(t, b.SyncWith(addrA, "notes"))
+			wantFile(t, dirB, "a.md", "original")
+			wantFile(t, dirB, "Talk.key/Data/part", "original")
+		})
+	}
+}
+
 // A sync succeeds only if both devices apply what they received. Each
 // applies its own changes either way.
 func TestSyncReportsTheOtherDevicesFailure(t *testing.T) {

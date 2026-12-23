@@ -714,6 +714,11 @@ func (e *Env) stage(dst string, want target) ([]string, error) {
 	}
 	defer src.Close()
 	if n != want.size {
+		// Damaged content is often short. Reading it all is what tells it
+		// from an index that's wrong, and has the store drop it.
+		if _, err := io.Copy(io.Discard, src); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("apply: content %s is %d bytes, the index says %d", want.hash, n, want.size)
 	}
 	perm := os.FileMode(0o600)

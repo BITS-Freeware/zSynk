@@ -267,3 +267,80 @@ func newStore(t *testing.T) *Store {
 	}
 	return s
 }
+
+// A blob whose content no longer matches its hash is dropped when it's
+// read. While it was there, Has said the content was here, so nothing
+// asked for it again and whatever needed it failed for good.
+func TestCorruptBlobIsDroppedWhenRead(t *testing.T) {
+	content := bytes.Repeat([]byte("content that will be damaged "), 100)
+	damage := map[string]func([]byte) []byte{
+		"changed": func(b []byte) []byte { b[len(b)/2] ^= 1; return b },
+		"short":   func(b []byte) []byte { return b[:len(b)/2] },
+		"empty":   func([]byte) []byte { return nil },
+	}
+	stores := map[string]func(*testing.T) *Store{"plain": newStore, "sealed": mustNewSealed}
+	for form, open := range stores {
+		for name, damaged := range damage {
+			t.Run(form+"/"+name, func(t *testing.T) {
+				s := open(t)
+				hash, err := s.Put(content)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, _ := s.pathFor(hash)
+				raw, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, damaged(raw), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Get(hash); !errors.Is(err, ErrCorrupt) {
+					t.Fatalf("Get of a damaged blob: %v; want ErrCorrupt", err)
+				}
+				if s.Has(hash) {
+					t.Fatal("the store still says it has the content it found damaged")
+				}
+				if _, err := s.Put(content); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := s.Get(hash); err != nil || !bytes.Equal(got, content) {
+					t.Fatalf("after storing the content again: %d bytes, %v", len(got), err)
+				}
+			})
+		}
+	}
+}
+
+// Reading a blob to its end is what finds it corrupt; by then a good copy
+// may have taken its place, and that one stays.
+func TestCorruptBlobReplacedMeanwhileStays(t *testing.T) {
+	s := newStore(t)
+	content := []byte("the right content")
+	hash, err := s.Put(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.pathFor(hash)
+	if err := os.WriteFile(p, []byte("the wrong content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := s.Open(hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	good := filepath.Join(t.TempDir(), "good")
+	if err := os.WriteFile(good, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(good, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(r); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("reading the damaged blob: %v; want ErrCorrupt", err)
+	}
+	if got, err := s.Get(hash); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("the good copy: %q, %v", got, err)
+	}
+}

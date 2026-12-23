@@ -88,6 +88,7 @@ func (n *Node) DisableVaultEncryption(passphrase string) error {
 		return err
 	}
 	if err := n.Vault.DropKeycheck(); err != nil {
+		n.Store.KeepSealing()
 		return err
 	}
 	nv, err := vault.Open(vaultRoot(n.DataDir), nil)

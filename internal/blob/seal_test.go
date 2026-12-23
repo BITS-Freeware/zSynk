@@ -196,6 +196,10 @@ func TestSealedBlobTamperIsCorrupt(t *testing.T) {
 	if _, err := s.Get(hash); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("Get tampered sealed blob: want ErrCorrupt, got %v", err)
 	}
+	// Get dropped it; damage it the same way again.
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r, _, err := s.Open(hash)
 	if err != nil {
 		t.Fatalf("Open tampered sealed blob: %v", err)
@@ -362,4 +366,117 @@ func TestSealAtRestDropsStagedPlaintext(t *testing.T) {
 		t.Fatal(err)
 	}
 	needleScanBlob(t, root, secret)
+}
+
+// slowSealer lets a test act while a blob is being sealed or unsealed.
+type slowSealer struct {
+	fakeSealer
+	sealing, opening func()
+}
+
+func (s slowSealer) SealReader(r io.Reader, dest string) (int64, error) {
+	if s.sealing != nil {
+		s.sealing()
+	}
+	return s.fakeSealer.SealReader(r, dest)
+}
+
+func (s slowSealer) OpenSealed(src, out string) error {
+	if s.opening != nil {
+		s.opening()
+	}
+	return s.fakeSealer.OpenSealed(src, out)
+}
+
+// staged is a transfer that has received all of content and not stored it.
+func staged(t *testing.T, s *Store, content []byte) *Partial {
+	t.Helper()
+	p, err := s.Resume(atomicfile.HashBytes(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A transfer that finishes while encryption is being turned off stores
+// plaintext. Sealed, it would be unreadable as soon as the key is gone.
+func TestBlobStoredWhileUnsealingReadsBack(t *testing.T) {
+	s := mustNewSealed(t)
+	if _, err := s.Put([]byte("already here")); err != nil {
+		t.Fatal(err)
+	}
+	late := []byte("arrived while the store was unsealed")
+	p := staged(t, s, late)
+	first := true
+	s.SetSealer(slowSealer{opening: func() {
+		if first {
+			first = false
+			if err := p.Finish(); err != nil {
+				t.Errorf("finishing a transfer while unsealing: %v", err)
+			}
+		}
+	}})
+	if _, err := s.UnsealAtRest(); err != nil {
+		t.Fatal(err)
+	}
+	s.SetSealer(nil)
+	for _, want := range []string{"already here", string(late)} {
+		got, err := s.Get(atomicfile.HashBytes([]byte(want)))
+		if err != nil || string(got) != want {
+			t.Errorf("after turning encryption off: %q, %v; want %q", got, err, want)
+		}
+	}
+}
+
+// When turning encryption off fails, the store seals new blobs again.
+func TestStoreKeepsSealingWhenUnsealingFails(t *testing.T) {
+	s := mustNewSealed(t)
+	hash, err := s.Put([]byte("damaged"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetSealer(failingSealer{})
+	if _, err := s.UnsealAtRest(); err == nil {
+		t.Fatal("unsealing succeeded with a blob that doesn't open")
+	}
+	if !s.Has(hash) {
+		t.Fatal("the blob that didn't unseal is gone")
+	}
+	if _, err := s.Put([]byte("stored after the failure")); err != nil {
+		t.Fatal(err)
+	}
+	needleScanBlob(t, s.Root, "stored after the failure")
+}
+
+type failingSealer struct{ fakeSealer }
+
+func (failingSealer) OpenSealed(string, string) error { return errors.New("doesn't open") }
+
+// Every blob is sealed once encryption is on, the one a transfer was
+// placing as it was turned on included.
+func TestBlobBeingStoredAsSealingStartsIsSealed(t *testing.T) {
+	for range 50 {
+		s := newStore(t)
+		p := staged(t, s, []byte("arriving as encryption is turned on"))
+		done := make(chan error)
+		go func() { done <- p.Finish() }()
+		s.SetSealer(fakeSealer{})
+		if _, err := s.SealAtRest(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if err := s.walkObjects(func(p string) error {
+			if !(fakeSealer{}).IsSealed(p) {
+				return errors.New("a blob is plaintext in an encrypted store")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

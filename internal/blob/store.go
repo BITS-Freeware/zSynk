@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
@@ -24,8 +25,24 @@ var ErrInvalidHash = errors.New("blob: hash must be 64 lowercase hex characters"
 // Store is a content-addressed object store. Objects are immutable.
 type Store struct {
 	Root string
+
+	// mu keeps a blob's form on disk and the sealer that reads it in step.
+	// Whoever opens or places a blob holds it for reading; switching the
+	// sealer and swapping a blob for its other form hold it for writing.
+	mu sync.RWMutex
 	// seal seals blobs at rest; nil keeps plaintext.
 	seal Sealer
+	// unsealing is true from the moment encryption at rest is being turned
+	// off: new blobs are plaintext, and seal still opens the others.
+	unsealing bool
+}
+
+// sealer is what seals a new blob, or nil for plaintext. Callers hold s.mu.
+func (s *Store) sealer() Sealer {
+	if s.unsealing {
+		return nil
+	}
+	return s.seal
 }
 
 // Sealer seals blob content at rest. The store verifies the plaintext
@@ -115,7 +132,10 @@ func (s *Store) Put(data []byte) (string, error) {
 	if _, err := os.Stat(p); err == nil {
 		return hash, nil
 	}
-	if s.seal == nil {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seal := s.sealer()
+	if seal == nil {
 		if err := atomicfile.WriteFile(p, data, 0o600); err != nil {
 			return "", err
 		}
@@ -126,7 +146,7 @@ func (s *Store) Put(data []byte) (string, error) {
 		return "", err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := s.seal.SealReader(bytes.NewReader(data), tmp.Name()); err != nil {
+	if _, err := seal.SealReader(bytes.NewReader(data), tmp.Name()); err != nil {
 		tmp.Close()
 		return "", err
 	}
@@ -156,120 +176,130 @@ func (s *Store) sealFile(hash, tmp string) error {
 	return nil
 }
 
+// Get returns a blob's content. A blob found to be corrupt is dropped, as
+// Open drops it.
 func (s *Store) Get(hash string) ([]byte, error) {
-	p, err := s.pathFor(hash)
+	r, n, err := s.Open(hash)
 	if err != nil {
 		return nil, err
 	}
-	if s.seal != nil && s.seal.IsSealed(p) {
-		tmp, err := os.CreateTemp(s.tmpDir(), "get-*")
-		if err != nil {
-			return nil, err
-		}
-		defer os.Remove(tmp.Name())
-		if err := s.seal.OpenSealed(p, tmp.Name()); err != nil {
-			tmp.Close()
-			return nil, fmt.Errorf("%w: opening sealed blob: %v", ErrCorrupt, err)
-		}
-		if err := tmp.Close(); err != nil {
-			return nil, err
-		}
-		b, err := os.ReadFile(tmp.Name())
-		if err != nil {
-			return nil, err
-		}
-		if got := atomicfile.HashBytes(b); got != hash {
-			return nil, fmt.Errorf("%w: expected %s got %s", ErrCorrupt, hash, got)
-		}
-		return b, nil
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, ErrNotFound
-		}
+	defer r.Close()
+	b := bytes.NewBuffer(make([]byte, 0, n+bytes.MinRead))
+	if _, err := b.ReadFrom(r); err != nil {
 		return nil, err
 	}
-	got := atomicfile.HashBytes(b)
-	if got != hash {
-		return nil, fmt.Errorf("%w: expected %s got %s", ErrCorrupt, hash, got)
-	}
-	return b, nil
+	return b.Bytes(), nil
 }
 
 // Open streams a blob. The reader fails with ErrCorrupt at EOF if the
 // content on disk doesn't match the hash. A sealed blob is decrypted to
 // a temporary file first and verified as plaintext.
+//
+// A blob found to be corrupt is dropped from the store. While it's there,
+// Has says the content is here, so no sync would ask for it again and no
+// scan would store it again, and nothing that needs it could go on.
 func (s *Store) Open(hash string) (io.ReadCloser, int64, error) {
 	p, err := s.pathFor(hash)
 	if err != nil {
 		return nil, 0, err
 	}
-	if s.seal != nil && s.seal.IsSealed(p) {
-		tmp, err := os.CreateTemp(s.tmpDir(), "open-*")
-		if err != nil {
-			return nil, 0, err
-		}
-		clean := func() {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-		if err := s.seal.OpenSealed(p, tmp.Name()); err != nil {
-			clean()
-			return nil, 0, fmt.Errorf("%w: opening sealed blob: %v", ErrCorrupt, err)
-		}
-		if err := tmp.Close(); err != nil {
-			os.Remove(tmp.Name())
-			return nil, 0, err
-		}
-		f, err := os.Open(tmp.Name())
-		if err != nil {
-			os.Remove(tmp.Name())
-			return nil, 0, err
-		}
-		st, err := f.Stat()
-		if err != nil {
-			f.Close()
-			os.Remove(tmp.Name())
-			return nil, 0, err
-		}
-		return sealedFile{Reader: Verify(f, hash, st.Size()), f: f, tmp: tmp.Name()}, st.Size(), nil
-	}
-	f, err := os.Open(p)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	stored, err := os.Open(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, 0, ErrNotFound
 		}
 		return nil, 0, err
 	}
-	st, err := f.Stat()
+	was, err := stored.Stat()
 	if err != nil {
-		_ = f.Close()
+		_ = stored.Close()
 		return nil, 0, err
 	}
-	return verifiedFile{Reader: Verify(f, hash, st.Size()), f: f}, st.Size(), nil
+	o := &openBlob{f: stored, drop: func() { s.drop(p, was) }}
+	if s.seal != nil && s.seal.IsSealed(p) {
+		_ = stored.Close()
+		if o.f, err = s.openSealed(p); err != nil {
+			if errors.Is(err, ErrCorrupt) {
+				o.drop()
+			}
+			return nil, 0, err
+		}
+		o.tmp = o.f.Name()
+	}
+	st, err := o.f.Stat()
+	if err != nil {
+		_ = o.Close()
+		return nil, 0, err
+	}
+	o.r = Verify(o.f, hash, st.Size())
+	return o, st.Size(), nil
 }
 
-// sealedFile is like verifiedFile but removes the decrypted temporary
-// file when the reader is closed, so plaintext never lingers on disk.
-type sealedFile struct {
-	io.Reader
-	f   *os.File
+// openSealed decrypts the sealed blob at p to a temporary file, and opens
+// that. Callers hold s.mu.
+func (s *Store) openSealed(p string) (*os.File, error) {
+	tmp, err := os.CreateTemp(s.tmpDir(), "open-*")
+	if err != nil {
+		return nil, err
+	}
+	name := tmp.Name()
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return nil, err
+	}
+	if err := s.seal.OpenSealed(p, name); err != nil {
+		_ = os.Remove(name)
+		// A full disk or a failing one says nothing about the blob.
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			return nil, fmt.Errorf("blob: opening sealed blob: %w", err)
+		}
+		return nil, fmt.Errorf("%w: opening sealed blob: %v", ErrCorrupt, err)
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		_ = os.Remove(name)
+		return nil, err
+	}
+	return f, nil
+}
+
+// drop removes the corrupt blob at p, unless it's been replaced since it
+// was opened as was.
+func (s *Store) drop(p string, was fs.FileInfo) {
+	if now, err := os.Stat(p); err == nil && os.SameFile(now, was) {
+		_ = os.Remove(p)
+	}
+}
+
+// openBlob reads one blob's plaintext and checks it against the hash.
+type openBlob struct {
+	r io.Reader
+	f *os.File
+	// tmp is the decrypted copy of a sealed blob, removed on Close so
+	// plaintext never lingers on disk.
 	tmp string
+	// drop removes the blob from the store once it's found corrupt.
+	drop func()
 }
 
-func (v sealedFile) Close() error {
-	err := v.f.Close()
-	os.Remove(v.tmp)
+func (o *openBlob) Read(p []byte) (int, error) {
+	n, err := o.r.Read(p)
+	if errors.Is(err, ErrCorrupt) {
+		o.drop()
+	}
+	return n, err
+}
+
+func (o *openBlob) Close() error {
+	err := o.f.Close()
+	if o.tmp != "" {
+		_ = os.Remove(o.tmp)
+	}
 	return err
 }
-
-type verifiedFile struct {
-	io.Reader
-	f *os.File
-}
-
-func (v verifiedFile) Close() error { return v.f.Close() }
 
 // Verify passes reads through from r. At EOF it returns ErrCorrupt instead
 // unless exactly size bytes hashing to hash were read.
@@ -334,9 +364,11 @@ func (s *Store) PutReader(r io.Reader) (string, int64, error) {
 	if err := tmp.Close(); err != nil {
 		return "", 0, err
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	// With a sealer the plaintext tmp becomes a sealed envelope in a
 	// second tmp file; the plaintext copy never leaves tmp/.
-	if s.seal != nil {
+	if seal := s.sealer(); seal != nil {
 		sealed, err := os.CreateTemp(s.tmpDir(), "put-*")
 		if err != nil {
 			return "", 0, err
@@ -347,7 +379,7 @@ func (s *Store) PutReader(r io.Reader) (string, int64, error) {
 			os.Remove(sealed.Name())
 			return "", 0, err
 		}
-		_, err = s.seal.SealReader(in, sealed.Name())
+		_, err = seal.SealReader(in, sealed.Name())
 		closeErr := in.Close()
 		if err == nil {
 			err = closeErr
@@ -465,10 +497,33 @@ func (s *Store) Remove(hash string) error {
 }
 
 // SetSealer switches the store's at-rest sealing. It is for the engine's
-// enable and disable paths, which re-seal or unseal every blob in the
-// same breath; readers keep whatever sealer was set when they started,
-// and blobs already on disk open either way.
-func (s *Store) SetSealer(se Sealer) { s.seal = se }
+// enable and disable paths, which seal or unseal every blob in the same
+// breath. It waits for the blobs being placed, so every blob placed under
+// the old sealing is there for SealAtRest to find.
+func (s *Store) SetSealer(se Sealer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seal, s.unsealing = se, false
+}
+
+// KeepSealing goes back to sealing new blobs after an UnsealAtRest, when
+// the rest of turning encryption off failed. What is plaintext by then is
+// sealed by the next SealAtRest.
+func (s *Store) KeepSealing() { s.setUnsealing(false) }
+
+func (s *Store) setUnsealing(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unsealing = on
+}
+
+// swapIn replaces the blob at p with tmp, its other form. No reader is
+// between asking which form it has and opening it.
+func (s *Store) swapIn(tmp, p string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return os.Rename(tmp, p)
+}
 
 // SealAtRest seals every stored blob that is still plaintext, and drops
 // the plaintext that interrupted transfers staged. It returns the number
@@ -514,7 +569,7 @@ func (s *Store) SealAtRest() (int, error) {
 			clean()
 			return err
 		}
-		if err := os.Rename(tmp.Name(), p); err != nil {
+		if err := s.swapIn(tmp.Name(), p); err != nil {
 			os.Remove(tmp.Name())
 			return err
 		}
@@ -529,11 +584,14 @@ func (s *Store) SealAtRest() (int, error) {
 
 // UnsealAtRest decrypts every sealed blob back to plaintext, for turning
 // vault encryption off. Like SealAtRest it is safe to interrupt; sealed
-// leftovers are finished by the next call.
+// leftovers are finished by the next call. Blobs stored from now on are
+// plaintext, until SetSealer or KeepSealing, so none is sealed behind the
+// walk's back and left unreadable once the key is gone.
 func (s *Store) UnsealAtRest() (int, error) {
 	if s.seal == nil {
 		return 0, errors.New("blob: UnsealAtRest with no sealer set")
 	}
+	s.setUnsealing(true)
 	unsealed := 0
 	err := s.walkObjects(func(p string) error {
 		if !s.seal.IsSealed(p) {
@@ -552,17 +610,19 @@ func (s *Store) UnsealAtRest() (int, error) {
 			os.Remove(tmp.Name())
 			return err
 		}
-		if err := os.Rename(tmp.Name(), p); err != nil {
+		if err := s.swapIn(tmp.Name(), p); err != nil {
 			os.Remove(tmp.Name())
 			return err
 		}
 		unsealed++
 		return nil
 	})
-	if err == nil {
-		syncDir(filepath.Join(s.Root, "objects"))
+	if err != nil {
+		s.KeepSealing()
+		return unsealed, err
 	}
-	return unsealed, err
+	syncDir(filepath.Join(s.Root, "objects"))
+	return unsealed, nil
 }
 
 func (s *Store) walkObjects(visit func(p string) error) error {
