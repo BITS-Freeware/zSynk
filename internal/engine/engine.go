@@ -80,6 +80,9 @@ type Node struct {
 	scans     map[string]*scan.Result
 	held      map[string][]string
 	confirmed map[string]map[string]bool
+	// heldIn are the deletes peers sent that wait for the user, by library
+	// and then device (decision 0021).
+	heldIn    map[string]map[string][]reconcile.Op
 	scanErrs  map[string]string
 	boundAddr string
 	// offer is the pairing offer waiting for a device, if any.
@@ -201,11 +204,13 @@ func open(dataDir, deviceName string) (*Node, error) {
 		scans:         map[string]*scan.Result{},
 		held:          map[string][]string{},
 		confirmed:     map[string]map[string]bool{},
+		heldIn:        map[string]map[string][]reconcile.Op{},
 		scanErrs:      map[string]string{},
 		folds:         map[string]bool{},
 		offer:         offer,
 		cert:          cert,
 	}
+	n.applyVaultLimitsLocked()
 	if err := n.loadIndexes(); err != nil {
 		return nil, err
 	}
@@ -794,9 +799,11 @@ type Status struct {
 	Relay string `json:"relay,omitempty"`
 	// VaultEncrypted says whether the node's vault (its file versions)
 	// is sealed at rest with a passphrase.
-	VaultEncrypted bool           `json:"vaultEncrypted"`
-	Libraries      []LibraryState `json:"libraries"`
-	Peers          []config.Peer  `json:"peers"`
+	VaultEncrypted bool `json:"vaultEncrypted"`
+	// Vault is how much history the vault keeps, and holds.
+	Vault     VaultState     `json:"vault"`
+	Libraries []LibraryState `json:"libraries"`
+	Peers     []config.Peer  `json:"peers"`
 }
 
 type LibraryState struct {
@@ -857,6 +864,7 @@ func (n *Node) Status() Status {
 		API:            n.Config.API,
 		Relay:          n.Config.Relay,
 		VaultEncrypted: vault.IsEncrypted(filepath.Join(n.DataDir, "vault")),
+		Vault:          VaultState{Limits: n.Config.VaultLimits(), Usage: n.Vault.Usage()},
 		Libraries:      []LibraryState{},
 		Peers:          make([]config.Peer, 0, len(n.Config.Peers)),
 	}
@@ -865,7 +873,7 @@ func (n *Node) Status() Status {
 		st.Peers = append(st.Peers, p)
 	}
 	for _, l := range n.Config.Libraries {
-		ls := LibraryState{Library: cloneLibrary(l), HeldDeletes: slices.Clone(n.held[l.ID]), Error: n.scanErrs[l.ID], Notice: n.notices[l.ID], Devices: []DeviceSync{}}
+		ls := LibraryState{Library: cloneLibrary(l), HeldDeletes: n.allHeldLocked(l.ID), Error: n.scanErrs[l.ID], Notice: n.notices[l.ID], Devices: []DeviceSync{}}
 		if res := n.scans[l.ID]; res != nil {
 			ls.Placeholders = slices.Clone(res.Placeholders)
 			ls.ScanErrors = slices.Clone(res.Errors)

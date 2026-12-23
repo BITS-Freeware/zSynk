@@ -170,6 +170,11 @@ func TestMassDeleteIsHeldUntilConfirmed(t *testing.T) {
 		t.Fatalf("confirmed %d", len(confirmed))
 	}
 	must(t, SyncOnce(a, b, "notes"))
+	// B holds them in turn until its own user confirms them (decision
+	// 0021).
+	wantFile(t, dirB, note(3), body(3))
+	_, err = b.ConfirmDeletes("notes", b.HeldDeletes("notes"))
+	must(t, err)
 	for i := 3; i < 60; i++ {
 		if i < 58 {
 			wantGone(t, dirB, note(i))

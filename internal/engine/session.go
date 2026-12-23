@@ -331,6 +331,9 @@ func (n *Node) handleHello(c net.Conn, p config.Peer, msg transport.Msg, viaRela
 		_ = refuse(c, err.Error())
 		return err
 	}
+	// What this device holds from the peer is kept under the device the
+	// connection proved, not the one the index names.
+	remote.DeviceID = p.DeviceID
 	// The index this device sent is suspect if the peer's shows it went
 	// back; stop before the peer applies anything from it.
 	if err := n.checkRollback(msg.FolderID, remote); err != nil {
@@ -678,6 +681,7 @@ func (n *Node) hello(c net.Conn, p config.Peer, addr, folderID string) (err erro
 	if err != nil {
 		return err
 	}
+	remote.DeviceID = p.DeviceID
 	if err := n.checkRollback(folderID, remote); err != nil {
 		return err
 	}

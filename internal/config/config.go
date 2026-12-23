@@ -26,8 +26,44 @@ type File struct {
 	Libraries          []Library `json:"libraries"`
 	Peers              []Peer    `json:"peers"`
 	Relay              string    `json:"relay,omitempty"`
-	CreatedAt          time.Time `json:"createdAt"`
-	UpdatedAt          time.Time `json:"updatedAt"`
+	// Vault sets how much history the vault keeps. Left out, the
+	// defaults apply (DefaultVault).
+	Vault     *VaultSettings `json:"vault,omitempty"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+}
+
+// VaultSettings are the vault's limits, which are the user's to choose
+// (decision 0021). In each, 0 is no limit. No limit removes a file's last
+// copy, or what a mass delete left before the user releases it.
+type VaultSettings struct {
+	// KeepVersions is how many versions of each file are kept.
+	KeepVersions int `json:"keepVersions"`
+	// MaxAgeDays is how many days versions are kept.
+	MaxAgeDays int `json:"maxAgeDays"`
+	// MaxBytes bounds what the vault takes on disk.
+	MaxBytes int64 `json:"maxBytes"`
+}
+
+// DefaultVault is what the vault keeps unless the user says otherwise:
+// 20 versions of each file, for 30 days, in 10 GiB.
+var DefaultVault = VaultSettings{KeepVersions: 20, MaxAgeDays: 30, MaxBytes: 10 << 30}
+
+// Validate reports a limit that isn't a number of versions, days, or
+// bytes.
+func (s VaultSettings) Validate() error {
+	if s.KeepVersions < 0 || s.MaxAgeDays < 0 || s.MaxBytes < 0 {
+		return fmt.Errorf("config: vault limits can't be negative (0 is no limit): %+v", s)
+	}
+	return nil
+}
+
+// VaultLimits are the vault settings in effect.
+func (f *File) VaultLimits() VaultSettings {
+	if f.Vault == nil {
+		return DefaultVault
+	}
+	return *f.Vault
 }
 
 type Library struct {
@@ -92,6 +128,11 @@ func Load(dataDir string) (*File, error) {
 			}
 		}
 		f.Version = CurrentVersion
+	}
+	if f.Vault != nil {
+		if err := f.Vault.Validate(); err != nil {
+			return nil, fmt.Errorf("%w in %s", err, Path(dataDir))
+		}
 	}
 	if f.Listen == "" {
 		f.Listen = "0.0.0.0:7420"
