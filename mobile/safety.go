@@ -181,7 +181,7 @@ func (s *Synk) ClearVault(id string, olderThanDays int) string {
 	if olderThanDays < 0 {
 		return envelope(nil, errBadDays)
 	}
-	cutoff := time.Now().Add(-time.Duration(olderThanDays) * 24 * time.Hour)
+	cutoff := time.Now().Add(-config.Days(olderThanDays))
 	n, freed, err := s.n.ClearVault(id, cutoff)
 	if err != nil {
 		return envelope(nil, err)

@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -56,6 +57,17 @@ func (s VaultSettings) Validate() error {
 		return fmt.Errorf("config: vault limits can't be negative (0 is no limit): %+v", s)
 	}
 	return nil
+}
+
+// Days is n days as a duration, or the longest there is, some 292 years,
+// when n days don't fit in one. A plain multiplication would wrap around:
+// "older than 110,000 days" would mean everything.
+func Days(n int) time.Duration {
+	const day = 24 * time.Hour
+	if n > int(math.MaxInt64/day) {
+		return math.MaxInt64
+	}
+	return time.Duration(n) * day
 }
 
 // VaultLimits are the vault settings in effect.

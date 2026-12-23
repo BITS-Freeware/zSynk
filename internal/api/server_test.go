@@ -637,7 +637,7 @@ func TestPairJoinAPI(t *testing.T) {
 	}{
 		"a wrong token":           {joinBody{Addr: addr, Code: sess.Code, Token: other.Token}, http.StatusBadRequest},
 		"a malformed token":       {joinBody{Addr: addr, Code: sess.Code, Token: "x"}, http.StatusBadRequest},
-		"another fingerprint":     {joinBody{Addr: addr, Code: sess.Code, Token: sess.Token, Fingerprint: s.Node.Fingerprint()}, http.StatusBadRequest},
+		"another fingerprint":     {joinBody{Addr: addr, Code: sess.Code, Token: sess.Token, Fingerprint: s.Node.Fingerprint()}, http.StatusBadGateway},
 		"a malformed fingerprint": {joinBody{Addr: addr, Code: sess.Code, Token: sess.Token, Fingerprint: "abc"}, http.StatusBadRequest},
 		"nothing at the address":  {joinBody{Addr: "127.0.0.1:1", Code: sess.Code, Token: sess.Token}, http.StatusBadGateway},
 	} {

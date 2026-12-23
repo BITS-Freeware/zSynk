@@ -783,15 +783,19 @@ func TestPairingRejections(t *testing.T) {
 	sess := offer(t, a)
 	guess, err := pairing.NewSession()
 	must(t, err)
-	for name, try := range map[string][3]string{
-		"a wrong code":            {guess.Code, sess.Token, a.Fingerprint()},
-		"a wrong token":           {sess.Code, guess.Token, a.Fingerprint()},
-		"a malformed token":       {sess.Code, "not-a-token", a.Fingerprint()},
-		"another fingerprint":     {sess.Code, sess.Token, b.Fingerprint()},
-		"a malformed fingerprint": {sess.Code, sess.Token, "abc123"},
+	for name, try := range map[string]struct {
+		code, token, fingerprint string
+		want                     error
+	}{
+		"a wrong code":      {guess.Code, sess.Token, a.Fingerprint(), ErrPairingRejected},
+		"a wrong token":     {sess.Code, guess.Token, a.Fingerprint(), ErrPairingRejected},
+		"a malformed token": {sess.Code, "not-a-token", a.Fingerprint(), ErrPairingRejected},
+		// The offering device may still answer at another address.
+		"another fingerprint":     {sess.Code, sess.Token, b.Fingerprint(), ErrOtherDevice},
+		"a malformed fingerprint": {sess.Code, sess.Token, "abc123", ErrPairingRejected},
 	} {
-		if err := b.JoinPeer(addrA, try[0], try[1], try[2]); !errors.Is(err, ErrPairingRejected) {
-			t.Errorf("%s: %v", name, err)
+		if err := b.JoinPeer(addrA, try.code, try.token, try.fingerprint); !errors.Is(err, try.want) {
+			t.Errorf("%s: %v; want %v", name, err, try.want)
 		}
 	}
 	if len(a.Status().Peers) != 0 || len(b.Status().Peers) != 0 {

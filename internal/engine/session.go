@@ -592,7 +592,7 @@ func (n *Node) JoinPeer(addr, code, token, fingerprint string) error {
 	}
 	c, err := transport.Dial(addr, dialTimeout, transport.Config(n.cert, func(pub ed25519.PublicKey) error {
 		if fingerprint != "" && identity.Fingerprint(pub) != fingerprint {
-			return fmt.Errorf("%w: the device at %s isn't the one that made the offer", ErrPairingRejected, addr)
+			return fmt.Errorf("%w: the device at %s isn't the one that made the offer", ErrOtherDevice, addr)
 		}
 		return nil
 	}))

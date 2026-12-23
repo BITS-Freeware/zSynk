@@ -1,11 +1,13 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, dir, body string) {
@@ -111,5 +113,24 @@ func TestVaultLimitsAreSettings(t *testing.T) {
 	write(t, dir, `{"version": 2, "vault": {"keepVersions": -1}}`)
 	if _, err := Load(dir); err == nil {
 		t.Fatal("a negative vault limit loaded")
+	}
+}
+
+// A number of days too large for a duration is the longest there is. It
+// wrapped around: clearing what's older than 110,000 days cleared
+// everything, and an age limit of 213,504 days was one of 25 minutes.
+func TestDaysNeverWrapAround(t *testing.T) {
+	for n, want := range map[int]time.Duration{
+		0:             0,
+		30:            30 * 24 * time.Hour,
+		106_751:       106_751 * 24 * time.Hour,
+		106_752:       math.MaxInt64,
+		110_000:       math.MaxInt64,
+		213_504:       math.MaxInt64,
+		math.MaxInt64: math.MaxInt64,
+	} {
+		if got := Days(n); got != want {
+			t.Errorf("Days(%d) = %v; want %v", n, got, want)
+		}
 	}
 }
