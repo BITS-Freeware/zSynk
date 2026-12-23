@@ -668,6 +668,9 @@ func TestSyncAPIStatusCodes(t *testing.T) {
 	share := func(ids ...string) {
 		must(t, s.Node.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: dir, ShareWith: ids}))
 	}
+	shareAll := func() {
+		must(t, s.Node.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: dir, ShareAll: true}))
+	}
 	sync := func(want int) {
 		t.Helper()
 		call(t, s, http.MethodPost, "/v1/sync", jsonBody(t, syncBody{Addr: addr, FolderID: "notes"}), want)
@@ -679,11 +682,13 @@ func TestSyncAPIStatusCodes(t *testing.T) {
 	must(t, engine.Pair(s.Node, third))
 	share(third.Device.DeviceID)
 	sync(http.StatusConflict)
-	share([]string{}...)
+	share([]string{}...) // no device
+	sync(http.StatusConflict)
+	shareAll()
 	sync(http.StatusOK)
 	must(t, s.Node.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: dir, Paused: true}))
 	sync(http.StatusConflict)
-	share([]string{}...)
+	shareAll()
 	must(t, engine.Pair(a, third))
 	must(t, a.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: dirA, ShareWith: []string{third.Device.DeviceID}}))
 	sync(http.StatusConflict)

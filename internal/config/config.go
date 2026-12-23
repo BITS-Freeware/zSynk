@@ -2,12 +2,18 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 )
+
+// CurrentVersion is the config format this code writes. Version 2 made
+// sharing with every paired device a value of its own, ShareAll, so an
+// empty share list means no device (decision 0020).
+const CurrentVersion = 2
 
 type File struct {
 	Version    int    `json:"version"`
@@ -36,8 +42,10 @@ type Library struct {
 	// pattern excluded — but an ignored directory is not scanned into,
 	// so a re-include cannot rescue paths under an excluded directory.
 	Ignore []string `json:"ignore,omitempty"`
-	// ShareWith lists the device IDs the library syncs with. Empty means
-	// every paired device.
+	// ShareAll syncs the library with every paired device, including
+	// devices paired later. Otherwise it syncs with the devices in
+	// ShareWith alone, and with no device when that list is empty.
+	ShareAll  bool     `json:"shareAll,omitempty"`
 	ShareWith []string `json:"shareWith,omitempty"`
 }
 
@@ -62,13 +70,28 @@ func Load(dataDir string) (*File, error) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			now := time.Now().UTC()
-			return &File{Version: 1, Listen: "0.0.0.0:7420", API: "127.0.0.1:7421", CreatedAt: now, UpdatedAt: now}, nil
+			return &File{Version: CurrentVersion, Listen: "0.0.0.0:7420", API: "127.0.0.1:7421", CreatedAt: now, UpdatedAt: now}, nil
 		}
 		return nil, err
 	}
 	var f File
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, err
+	}
+	if f.Version > CurrentVersion {
+		// It may hold something this version would read wrongly, such as
+		// a share list it would widen.
+		return nil, fmt.Errorf("config: %s is version %d, written by a later Synk; this one reads up to version %d", Path(dataDir), f.Version, CurrentVersion)
+	}
+	if f.Version < 2 {
+		// Version 1 read an empty share list as every paired device.
+		for i := range f.Libraries {
+			if len(f.Libraries[i].ShareWith) == 0 {
+				f.Libraries[i].ShareAll = true
+				f.Libraries[i].ShareWith = nil
+			}
+		}
+		f.Version = CurrentVersion
 	}
 	if f.Listen == "" {
 		f.Listen = "0.0.0.0:7420"
@@ -82,7 +105,7 @@ func Load(dataDir string) (*File, error) {
 func Save(dataDir string, f *File) error {
 	f.UpdatedAt = time.Now().UTC()
 	if f.Version == 0 {
-		f.Version = 1
+		f.Version = CurrentVersion
 	}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {

@@ -44,8 +44,10 @@ type Sealer interface {
 // New opens the store at root. Content still on its way into the store
 // when a process last stopped is discarded, so only one Store may use a
 // root at a time. What interrupted transfers staged under partial/ is
-// kept, for the next transfer to continue. A non-nil sealer seals every
-// blob it writes; blobs already on disk are opened either way.
+// kept, for the next transfer to continue, unless the store is sealed:
+// staged content is plaintext, so a sealed store drops it, as it drops
+// tmp/. A non-nil sealer seals every blob it writes; blobs already on
+// disk are opened either way.
 func New(root string, sealer Sealer) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(root, "objects"), 0o700); err != nil {
 		return nil, err
@@ -53,6 +55,11 @@ func New(root string, sealer Sealer) (*Store, error) {
 	s := &Store{Root: root, seal: sealer}
 	if err := os.RemoveAll(s.tmpDir()); err != nil {
 		return nil, err
+	}
+	if sealer != nil {
+		if err := os.RemoveAll(s.partialDir()); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.Mkdir(s.tmpDir(), 0o700); err != nil {
 		return nil, err
@@ -460,13 +467,19 @@ func (s *Store) Remove(hash string) error {
 // and blobs already on disk open either way.
 func (s *Store) SetSealer(se Sealer) { s.seal = se }
 
-// SealAtRest seals every stored blob that is still plaintext. It returns
-// the number of blobs it sealed. Interrupting it at any point is safe:
-// each blob is replaced atomically and an unsealed remainder is picked
-// up by the next call.
+// SealAtRest seals every stored blob that is still plaintext, and drops
+// the plaintext that interrupted transfers staged. It returns the number
+// of blobs it sealed. Interrupting it at any point is safe: each blob is
+// replaced atomically and an unsealed remainder is picked up by the next
+// call.
 func (s *Store) SealAtRest() (int, error) {
 	if s.seal == nil {
 		return 0, errors.New("blob: SealAtRest with no sealer set")
+	}
+	// A transfer still appending keeps its staged content; Finish seals
+	// what it stores.
+	if _, _, err := s.sweepPartials(time.Now().Add(time.Hour)); err != nil {
+		return 0, err
 	}
 	sealed := 0
 	err := s.walkObjects(func(p string) error {

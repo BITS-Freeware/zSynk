@@ -105,7 +105,7 @@ Usage:
   synk serve [-v]
   synk status
   synk apps
-  synk enable --preset ID [--path DIR] [--id ID] [--label LABEL] [--share-with DEVICE,...|all]
+  synk enable --preset ID [--path DIR] [--id ID] [--label LABEL] [--share-with DEVICE,...|all|none]
   synk pair-offer
   synk pair --uri synk://pair?...
   synk pair --addr HOST:PORT --code CODE --token TOKEN [--fp FINGERPRINT]
@@ -344,7 +344,7 @@ func cmdEnable(args []string) error {
 	path := fs.String("path", "", "folder")
 	id := fs.String("id", "", "library id")
 	label := fs.String("label", "", "label")
-	share := fs.String("share-with", "", "comma-separated device IDs, or all")
+	share := fs.String("share-with", "", "comma-separated device IDs, all, or none")
 	_ = fs.Parse(args)
 	if *preset == "" {
 		return fmt.Errorf("enable: --preset is required")
@@ -353,11 +353,11 @@ func cmdEnable(args []string) error {
 	if !ok {
 		return fmt.Errorf("unknown preset %s", *preset)
 	}
-	shareWith, err := shareList(*share)
+	shareWith, shareAll, err := shareList(*share)
 	if err != nil {
 		return err
 	}
-	lib := config.Library{Preset: *preset, Label: *label, Path: *path, ID: *id, ShareWith: shareWith}
+	lib := config.Library{Preset: *preset, Label: *label, Path: *path, ID: *id, ShareWith: shareWith, ShareAll: shareAll}
 	if lib.ID == "" {
 		lib.ID = *preset
 	}
@@ -392,18 +392,22 @@ func cmdEnable(args []string) error {
 
 // shareList reads --share-with: device IDs, or all. Without it, a library
 // that's already enabled keeps its list.
-func shareList(s string) ([]string, error) {
+// shareList reads --share-with: device IDs, all (every paired device, now
+// and later), or none. Empty leaves the choice to the daemon.
+func shareList(s string) (ids []string, all bool, err error) {
 	switch s {
 	case "":
-		return nil, nil
+		return nil, false, nil
 	case "all":
-		return []string{}, nil
+		return nil, true, nil
+	case "none":
+		return []string{}, false, nil
 	}
-	ids := strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	ids = strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 	if len(ids) == 0 {
-		return nil, fmt.Errorf("enable: --share-with takes device IDs, or all")
+		return nil, false, fmt.Errorf("enable: --share-with takes device IDs, all, or none")
 	}
-	return ids, nil
+	return ids, false, nil
 }
 
 func cmdPairOffer(args []string) error {

@@ -156,6 +156,9 @@ func (p *Partial) Finish() error {
 		_ = os.Remove(filepath.Join(p.s.partialDir(), p.hash))
 		return fmt.Errorf("%w: expected %s got %s", ErrCorrupt, p.hash, got)
 	}
+	if p.s.seal != nil {
+		return p.finishSealed()
+	}
 	dst, err := p.s.pathFor(p.hash)
 	if err != nil {
 		return err
@@ -169,6 +172,33 @@ func (p *Partial) Finish() error {
 	p.letGo()
 	syncDir(filepath.Dir(dst))
 	return nil
+}
+
+// finishSealed stores the verified staged content sealed, and removes
+// the plaintext it was staged as.
+func (p *Partial) finishSealed() error {
+	if _, err := p.f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	sealed, err := os.CreateTemp(p.s.tmpDir(), "partial-*")
+	if err != nil {
+		return err
+	}
+	if err := sealed.Close(); err != nil {
+		_ = os.Remove(sealed.Name())
+		return err
+	}
+	if _, err := p.s.seal.SealReader(io.LimitReader(p.f, p.n), sealed.Name()); err != nil {
+		_ = os.Remove(sealed.Name())
+		return err
+	}
+	if err := p.s.sealFile(p.hash, sealed.Name()); err != nil {
+		_ = os.Remove(sealed.Name())
+		return err
+	}
+	staged := p.f.Name()
+	p.letGo()
+	return os.Remove(staged)
 }
 
 // sweepPartials removes staged content that is older than cutoff and

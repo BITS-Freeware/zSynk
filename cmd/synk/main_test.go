@@ -22,21 +22,26 @@ import (
 )
 
 func TestShareList(t *testing.T) {
-	for in, want := range map[string][]string{
-		"":                     nil,
-		"all":                  {},
-		"AAAA-BBBB-CCCC-DDDD":  {"AAAA-BBBB-CCCC-DDDD"},
-		"AAAA-BBBB, CCCC-DDDD": {"AAAA-BBBB", "CCCC-DDDD"},
-		"a,b c,,":              {"a", "b", "c"},
+	type share struct {
+		ids []string
+		all bool
+	}
+	for in, want := range map[string]share{
+		"":                     {nil, false},
+		"all":                  {nil, true},
+		"none":                 {[]string{}, false},
+		"AAAA-BBBB-CCCC-DDDD":  {[]string{"AAAA-BBBB-CCCC-DDDD"}, false},
+		"AAAA-BBBB, CCCC-DDDD": {[]string{"AAAA-BBBB", "CCCC-DDDD"}, false},
+		"a,b c,,":              {[]string{"a", "b", "c"}, false},
 	} {
-		got, err := shareList(in)
-		if err != nil || !slices.Equal(got, want) || (got == nil) != (want == nil) {
-			t.Errorf("shareList(%q) = %#v, %v; want %#v", in, got, err, want)
+		ids, all, err := shareList(in)
+		if err != nil || !slices.Equal(ids, want.ids) || (ids == nil) != (want.ids == nil) || all != want.all {
+			t.Errorf("shareList(%q) = %#v, %v, %v; want %#v, %v", in, ids, all, err, want.ids, want.all)
 		}
 	}
 	for _, in := range []string{",", " , "} {
-		if got, err := shareList(in); err == nil {
-			t.Errorf("shareList(%q) = %#v; an empty list would share with every device", in, got)
+		if ids, all, err := shareList(in); err == nil {
+			t.Errorf("shareList(%q) = %#v, %v; want an error", in, ids, all)
 		}
 	}
 }

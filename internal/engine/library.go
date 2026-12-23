@@ -52,9 +52,11 @@ const (
 // folder. Its folder is created if needed and marked with a .synk folder.
 // An index kept from before resumes only for the folder it describes;
 // otherwise the library starts a new history (decision 0019).
-// An empty label becomes the preset's name. A nil ShareWith keeps the
-// devices an existing library syncs with, and an empty one shares it with
-// every paired device.
+// An empty label becomes the preset's name. ShareAll shares the library
+// with every paired device, now and later; otherwise a ShareWith list
+// names its devices, and an empty list shares it with none. With neither,
+// an existing library keeps the devices it syncs with, and a new one
+// syncs with every paired device (decision 0020).
 func (n *Node) EnableLibrary(l config.Library) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -75,11 +77,9 @@ func (n *Node) EnableLibrary(l config.Library) error {
 		// would report every file as deleted.
 		return fmt.Errorf("%w: %q already syncs %s; give the library at %s another ID", ErrLibraryExists, l.ID, old.Path, l.Path)
 	}
-	share, err := n.shareListLocked(l.ShareWith, old)
-	if err != nil {
+	if err := n.shareLocked(&l, old); err != nil {
 		return err
 	}
-	l.ShareWith = share
 	if l.Ignore == nil && old != nil {
 		// An update that carries no patterns keeps the ones set before:
 		// callers that don't know the field must not un-ignore files.
@@ -127,16 +127,30 @@ func (n *Node) SetLibraryIgnore(id string, patterns []string) error {
 	return n.saveConfigLocked()
 }
 
+// shareLocked settles the devices library l is to sync with, for a library
+// that is old before the update (see EnableLibrary).
+func (n *Node) shareLocked(l *config.Library, old *config.Library) error {
+	switch {
+	case l.ShareAll:
+		l.ShareWith = nil
+	case l.ShareWith != nil:
+		ids, err := n.shareListLocked(l.ShareWith, old)
+		if err != nil {
+			return err
+		}
+		l.ShareWith = ids
+	case old != nil:
+		l.ShareAll, l.ShareWith = old.ShareAll, slices.Clone(old.ShareWith)
+	default:
+		l.ShareAll = true
+	}
+	return nil
+}
+
 // shareListLocked checks the devices a library is to sync with, for a
 // library that is old before the update. Each must be paired, or already on
 // the library's list.
 func (n *Node) shareListLocked(ids []string, old *config.Library) ([]string, error) {
-	if ids == nil {
-		if old == nil {
-			return nil, nil
-		}
-		return slices.Clone(old.ShareWith), nil
-	}
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
 		id = strings.ToUpper(strings.TrimSpace(id))
