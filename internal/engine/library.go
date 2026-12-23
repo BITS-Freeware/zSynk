@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BITS-Freeware/zSynk/internal/apply"
 	"github.com/BITS-Freeware/zSynk/internal/apps"
 	"github.com/BITS-Freeware/zSynk/internal/config"
 	"github.com/BITS-Freeware/zSynk/internal/ignore"
@@ -93,7 +92,14 @@ func (n *Node) EnableLibrary(l config.Library) error {
 	}
 	if old == nil {
 		// An update leaves the binding alone: a folder that's missing or
-		// replaced now must stop the library, never become it.
+		// replaced now must stop the library, never become it. Binding
+		// marks the folder, so it waits for any other data folder at
+		// work there.
+		release, err := n.useFolderLocked(l.ID, l.Path)
+		if err != nil {
+			return err
+		}
+		defer release()
 		if err := n.bindOnEnableLocked(l.ID, l.Path); err != nil {
 			return err
 		}
@@ -423,11 +429,11 @@ func (n *Node) RestoreDeletes(id string) ([]string, error) {
 		return all, nil
 	}
 	lib := n.Config.LibraryByID(id)
-	env, err := apply.Open(lib.Path, lib.ID, n.Store, n.Vault, n.Journal)
+	env, done, err := n.openEnvLocked(lib)
 	if err != nil {
 		return nil, err
 	}
-	defer env.Close()
+	defer done()
 	idx := n.indexes[id]
 	ops := make([]reconcile.Op, 0, len(held))
 	for _, p := range held {

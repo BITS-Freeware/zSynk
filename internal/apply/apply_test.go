@@ -23,6 +23,12 @@ import (
 	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
+// ownerA and ownerB name two data folders' staging.
+const (
+	ownerA = "00000000000000a0"
+	ownerB = "00000000000000b0"
+)
+
 type fixture struct {
 	t     *testing.T
 	root  string
@@ -44,7 +50,7 @@ func newFixture(t *testing.T) *fixture {
 	must(t, err)
 	f.j, err = journal.Open(t.TempDir())
 	must(t, err)
-	f.env, err = Open(f.root, "lib", f.store, f.vault, f.j)
+	f.env, err = Open(f.root, "lib", ownerA, f.store, f.vault, f.j)
 	must(t, err)
 	t.Cleanup(func() { _ = f.env.Close() })
 	return f
@@ -174,7 +180,7 @@ func (f *fixture) apply(ops ...reconcile.Op) {
 
 func (f *fixture) wantNoStaging() {
 	f.t.Helper()
-	ents, err := os.ReadDir(filepath.Join(f.root, ".synk", "staging"))
+	ents, err := os.ReadDir(f.abs(f.env.stageRoot))
 	must(f.t, err)
 	if len(ents) > 0 {
 		f.t.Fatalf("staging left behind: %v", ents)
@@ -579,13 +585,22 @@ func TestApplyStopsWhenTheJournalFails(t *testing.T) {
 func TestOpenRequiresTheLibraryMarker(t *testing.T) {
 	f := newFixture(t)
 	dir := t.TempDir()
-	if _, err := Open(dir, "lib", f.store, f.vault, f.j); !errors.Is(err, ErrNoMarker) {
+	if _, err := Open(dir, "lib", ownerA, f.store, f.vault, f.j); !errors.Is(err, ErrNoMarker) {
 		t.Fatalf("no marker: err = %v", err)
 	}
 	if runtime.GOOS != "windows" {
 		must(t, os.Symlink(t.TempDir(), filepath.Join(dir, ".synk")))
-		if _, err := Open(dir, "lib", f.store, f.vault, f.j); !errors.Is(err, ErrNoMarker) {
+		if _, err := Open(dir, "lib", ownerA, f.store, f.vault, f.j); !errors.Is(err, ErrNoMarker) {
 			t.Fatalf("symlinked marker: err = %v", err)
+		}
+	}
+}
+
+func TestOpenRequiresAnOwner(t *testing.T) {
+	f := newFixture(t)
+	for _, owner := range []string{"", "..", "a0/b0c0d0e0f0a0b0c0", "00000000000000A0", "short"} {
+		if _, err := Open(f.root, "lib", owner, f.store, f.vault, f.j); err == nil {
+			t.Fatalf("opened with owner %q", owner)
 		}
 	}
 }

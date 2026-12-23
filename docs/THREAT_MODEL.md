@@ -43,7 +43,7 @@ MacOS accounts other than the user's, and sandboxed apps with network access, ca
 
 - **The API:** the token file is mode 0600 in the user's data folder, and `LoadOrCreateToken` replaces a token file other users could read. Another user knows none of the hosts, codes, or tokens, so every API answer is 401.
 - **The peer port:** connecting is possible, but a session needs a key the daemon has paired with. An unpaired connection gets one pre-authentication message, at most 64 KiB, in 10 seconds, and then a refusal. Concurrent unauthenticated connections are capped (64 in all, 8 per host), so they can't exhaust memory.
-- **The files:** library files and the data folder carry the user's own permissions. What another user can do to them is what macOS already allows, and zSynk neither widens nor narrows that.
+- **The files:** library files and the data folder carry the user's own permissions. What another user can do to them is what macOS already allows, and zSynk neither widens nor narrows that. zSynk never opens its lock files, in the data folder and in a library's `.synk` folder, through a link, so a link put there can't make it write to another file.
 
 What remains: malware running **as the user** can do anything zSynk can — read the token, read the libraries, run the CLI. zSynk doesn't try to contain a compromised user account; no user-level program can.
 

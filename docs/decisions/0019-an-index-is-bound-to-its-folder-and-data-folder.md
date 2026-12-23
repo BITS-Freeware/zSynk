@@ -88,7 +88,8 @@ the index exactly as before, so the wire format is unchanged.
   and the first stops with a "folder is missing" error before it
   recovers, scans, or applies anything there. That narrows E14 but
   doesn't close it: the second still removes staging the first left
-  behind when it recovers.
+  behind when it recovers. (Decision 0027 closes it: each data folder
+  stages in its own folder, and only one works in a folder at a time.)
 - A new history after a lost index or a rollback costs conflict copies:
   every file this device last changed that another device has changed
   since, or that differs from another device's copy, is kept both ways.

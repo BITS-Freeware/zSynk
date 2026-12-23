@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/BITS-Freeware/zSynk/internal/apply"
 	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
 	"github.com/BITS-Freeware/zSynk/internal/blob"
 	"github.com/BITS-Freeware/zSynk/internal/config"
@@ -90,6 +89,10 @@ type Node struct {
 	// cert carries the device's key in every connection with a peer.
 	cert tls.Certificate
 	lock *lockfile.Lock
+	// folders holds the library folders this node has locked, and
+	// stageOwner names its staging in them (decision 0027).
+	folders    map[string]*heldFolder
+	stageOwner string
 	// folds caches whether each library's volume folds case, and FoldProbe
 	// replaces the probe in tests. foldsMu guards folds, because the sync
 	// paths that read it already hold mu.
@@ -139,6 +142,10 @@ func Open(dataDir, deviceName string) (*Node, error) {
 func (n *Node) Close() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	for id, h := range n.folders {
+		_ = h.lock.Release()
+		delete(n.folders, id)
+	}
 	err := n.lock.Release()
 	n.lock = nil
 	return err
@@ -206,6 +213,8 @@ func open(dataDir, deviceName string) (*Node, error) {
 		indexes:       map[string]*reconcile.Index{},
 		binds:         map[string]*binding{},
 		instance:      instance,
+		stageOwner:    stagingOwner(instance),
+		folders:       map[string]*heldFolder{},
 		notices:       map[string]string{},
 		holdAll:       map[string]bool{},
 		caches:        map[string]*scan.Cache{},
@@ -400,6 +409,11 @@ func (n *Node) scanLocked(id string) (res *scan.Result, err error) {
 			n.Log.Info("scanning again", "library", id)
 		}
 	}()
+	release, err := n.useFolderLocked(id, lib.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	prev, err := n.bindLocked(lib)
 	if err != nil {
 		return nil, err
@@ -454,11 +468,11 @@ func (n *Node) scanLocked(id string) (res *scan.Result, err error) {
 // recoverLocked finishes or rolls back the library's interrupted applies.
 // It runs before the library's first scan in this process.
 func (n *Node) recoverLocked(lib *config.Library) error {
-	env, err := apply.Open(lib.Path, lib.ID, n.Store, n.Vault, n.Journal)
+	env, done, err := n.openEnvLocked(lib)
 	if err != nil {
 		return err
 	}
-	defer env.Close()
+	defer done()
 	if err := env.Recover(); err != nil {
 		return fmt.Errorf("engine: recovering %s: %w", lib.ID, err)
 	}
@@ -649,11 +663,11 @@ func (n *Node) PullFrom(remote *reconcile.Index, get func(hash string) ([]byte, 
 		}
 		ready = append(ready, op)
 	}
-	env, err := apply.Open(lib.Path, lib.ID, n.Store, n.Vault, n.Journal)
+	env, done, err := n.openEnvLocked(lib)
 	if err != nil {
 		return err
 	}
-	defer env.Close()
+	defer done()
 	deferred, applyErr := env.Apply(ready, local)
 	if applyErr == nil && len(ready) > len(deferred) {
 		n.Log.Info("applied changes", "library", lib.ID, "changes", len(ready)-len(deferred))

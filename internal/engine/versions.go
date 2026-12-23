@@ -74,11 +74,11 @@ func (n *Node) RestoreVersion(id, rel, version string) (vault.Version, error) {
 	if err != nil {
 		return vault.Version{}, err
 	}
-	env, err := apply.Open(lib.Path, lib.ID, n.Store, n.Vault, n.Journal)
+	env, done, err := n.openEnvLocked(lib)
 	if err != nil {
 		return vault.Version{}, err
 	}
-	defer env.Close()
+	defer done()
 	// The restore is applied against a copy of the index, so the next scan
 	// finds it as an edit made here and sends it on.
 	scratch := reconcile.NewIndex(id, n.Device.DeviceID)

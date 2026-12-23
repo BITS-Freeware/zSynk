@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/BITS-Freeware/zSynk/internal/apply"
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
@@ -152,11 +151,11 @@ func (n *Node) applyIncomingLocked(id string, held map[string]reconcile.Op) erro
 		return nil
 	}
 	lib := n.Config.LibraryByID(id)
-	env, err := apply.Open(lib.Path, lib.ID, n.Store, n.Vault, n.Journal)
+	env, done, err := n.openEnvLocked(lib)
 	if err != nil {
 		return err
 	}
-	defer env.Close()
+	defer done()
 	env.MassDelete = mass
 	_, applyErr := env.Apply(ops, local)
 	if applyErr == nil {
