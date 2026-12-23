@@ -60,6 +60,12 @@ struct SynkClient {
         return try await post("libraries", body: body)
     }
 
+    /// Sets the devices a library syncs with. A library syncs with none
+    /// until the user picks some (decision 0026).
+    func share(libraryID: String, devices: [String]) async throws -> SynkLibrary {
+        try await post("libraries/\(libraryID)/devices", body: ["shareWith": devices])
+    }
+
     func pause(libraryID: String) async throws -> SynkLibrary {
         struct Paused: Decodable { let library: SynkLibrary }
         let out: Paused = try await post("libraries/\(libraryID)/pause", body: nil)

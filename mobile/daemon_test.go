@@ -63,12 +63,16 @@ func TestMobileSyncsWithTheDaemonCore(t *testing.T) {
 	// its library the way the API handler does; the phone through the
 	// bridge, with the path inside its sandbox.
 	macPath := filepath.Join(t.TempDir(), "vault")
-	if err := mac.EnableLibrary(config.Library{ID: "obsidian", Preset: "obsidian", Label: "Obsidian", Path: macPath}); err != nil {
+	if err := mac.EnableLibrary(config.Library{ID: "obsidian", Preset: "obsidian", Label: "Obsidian", Path: macPath, ShareWith: []string{phone.n.Device.DeviceID}}); err != nil {
 		t.Fatalf("EnableLibrary on Mac: %v", err)
 	}
 	phonePath := filepath.Join(t.TempDir(), "vault")
 	if out := phone.AddLibrary("obsidian", "", phonePath); hasBridgeError(t, out) {
 		t.Fatalf("AddLibrary on phone: %v", out)
+	}
+	macID, _ := json.Marshal([]string{mac.Device.DeviceID})
+	if out := phone.SetLibraryDevices("obsidian", string(macID)); hasBridgeError(t, out) {
+		t.Fatalf("SetLibraryDevices on phone: %v", out)
 	}
 
 	// Mac writes, phone pulls through its own sync call.

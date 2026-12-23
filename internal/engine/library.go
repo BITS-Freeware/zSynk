@@ -56,7 +56,7 @@ const (
 // with every paired device, now and later; otherwise a ShareWith list
 // names its devices, and an empty list shares it with none. With neither,
 // an existing library keeps the devices it syncs with, and a new one
-// syncs with every paired device (decision 0020).
+// syncs with none until the user picks some (decisions 0020 and 0026).
 func (n *Node) EnableLibrary(l config.Library) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -102,6 +102,33 @@ func (n *Node) EnableLibrary(l config.Library) error {
 	return n.saveConfigLocked()
 }
 
+// ShareLibrary sets the devices library id syncs with: with all, every
+// paired device, now and later; otherwise the devices listed, where an
+// empty list is none. Each must be paired, or already on the list.
+// Nothing else about the library changes.
+func (n *Node) ShareLibrary(id string, all bool, devices []string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	old := n.Config.LibraryByID(id)
+	if old == nil {
+		return fmt.Errorf("%w %q", ErrUnknownLibrary, id)
+	}
+	l := *old
+	l.ShareAll, l.ShareWith = all, devices
+	if !all && devices == nil {
+		l.ShareWith = []string{}
+	}
+	if err := n.shareLocked(&l, old); err != nil {
+		return err
+	}
+	n.Config.UpsertLibrary(l)
+	if err := n.saveConfigLocked(); err != nil {
+		return err
+	}
+	n.Log.Info("changed the devices a library syncs with", "library", id, "all", l.ShareAll, "devices", len(l.ShareWith))
+	return nil
+}
+
 // SetLibraryIgnore writes a library's per-device ignore patterns and saves
 // the config: selective sync is per device on purpose, so one device may
 // leave a subtree alone while the others sync it in full. Patterns are
@@ -142,7 +169,9 @@ func (n *Node) shareLocked(l *config.Library, old *config.Library) error {
 	case old != nil:
 		l.ShareAll, l.ShareWith = old.ShareAll, slices.Clone(old.ShareWith)
 	default:
-		l.ShareAll = true
+		// A new library syncs only with the devices the user picks
+		// (decision 0026); until then, with none.
+		l.ShareWith = []string{}
 	}
 	return nil
 }

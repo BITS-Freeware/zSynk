@@ -331,7 +331,7 @@ func TestStatusLeavesOutUnknownTimes(t *testing.T) {
 	must(t, err)
 	defer ln.Close()
 	for _, n := range []*engine.Node{s.Node, a} {
-		must(t, n.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: filepath.Join(t.TempDir(), "notes")}))
+		must(t, n.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: filepath.Join(t.TempDir(), "notes"), ShareAll: true}))
 	}
 	must(t, s.Node.SyncWith(ln.Addr().String(), "notes"))
 	var seen time.Time
@@ -663,7 +663,7 @@ func TestSyncAPIStatusCodes(t *testing.T) {
 	defer ln.Close()
 	addr := ln.Addr().String()
 	dirA := filepath.Join(t.TempDir(), "notes")
-	must(t, a.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: dirA}))
+	must(t, a.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: dirA, ShareAll: true}))
 	dir := filepath.Join(t.TempDir(), "notes")
 	share := func(ids ...string) {
 		must(t, s.Node.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Path: dir, ShareWith: ids}))

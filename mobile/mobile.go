@@ -115,6 +115,26 @@ func (s *Synk) AddLibrary(preset, label, path string) string {
 	return envelope(b, err)
 }
 
+// SetLibraryDevices sets the devices a library syncs with, from devices,
+// a JSON array of device IDs, where [] is none. A library syncs only with
+// the devices the user picks (decision 0026), so a library just added
+// syncs with none. It returns the library as JSON in the envelope form.
+func (s *Synk) SetLibraryDevices(id, devices string) string {
+	var ids []string
+	if err := json.Unmarshal([]byte(devices), &ids); err != nil || ids == nil {
+		return envelope(nil, errBadDevices)
+	}
+	if err := s.n.ShareLibrary(id, false, ids); err != nil {
+		return envelope(nil, err)
+	}
+	lib, ok := s.n.Library(id)
+	if !ok {
+		return envelope(nil, errUnknownLibrary(id))
+	}
+	b, err := json.Marshal(lib)
+	return envelope(b, err)
+}
+
 // PauseLibrary stops syncing a library without touching its files.
 func (s *Synk) PauseLibrary(id string) error {
 	return s.n.PauseLibrary(id)

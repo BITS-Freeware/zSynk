@@ -21,6 +21,7 @@ var (
 	errBadPaths    = errors.New("mobile: list the held deletes you're confirming as a JSON array of paths")
 	errBadPatterns = errors.New("mobile: ignore patterns must be a JSON array of strings")
 	errBadDays     = errors.New("mobile: the age to clear from must be 0 days or more")
+	errBadDevices  = errors.New("mobile: list the devices as a JSON array of device IDs")
 )
 
 func errUnknownLibrary(id string) error {

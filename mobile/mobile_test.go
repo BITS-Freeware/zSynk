@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BITS-Freeware/zSynk/internal/engine"
 )
 
 func openTest(t *testing.T, name string) *Synk {
@@ -54,6 +56,11 @@ type statusJSON struct {
 		DeviceID string `json:"deviceId"`
 		Name     string `json:"name"`
 	} `json:"peers"`
+	Libraries []struct {
+		Devices []struct {
+			DeviceID string `json:"deviceId"`
+		} `json:"devices"`
+	} `json:"libraries"`
 }
 
 func statusOf(t *testing.T, s *Synk) statusJSON {
@@ -183,6 +190,7 @@ func TestSyncNowPullsThroughTheBridge(t *testing.T) {
 	if out := b.AddLibrary("obsidian", "", bPath); strings.HasPrefix(bridge(t, out), "error: ") {
 		t.Fatalf("AddLibrary on iPhone: %v", out)
 	}
+	pick(t, "obsidian", a, b)
 	if err := writeFile(filepath.Join(aPath, "pulled.md"), "pulled\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +286,7 @@ func TestPairThenSyncThroughMobile(t *testing.T) {
 	if out := b.AddLibrary("obsidian", "", bPath); strings.HasPrefix(bridge(t, out), "error: ") {
 		t.Fatalf("AddLibrary on iPhone: %v", out)
 	}
+	pick(t, "obsidian", a, b)
 
 	// Mac writes, iPhone pulls with its own sync call.
 	if err := writeFile(filepath.Join(aPath, "note.md"), "# hello\n"); err != nil {
@@ -299,5 +308,67 @@ func TestPairThenSyncThroughMobile(t *testing.T) {
 	}
 	if got, err := readFile(filepath.Join(aPath, "reply.md")); err != nil || got != "from the phone\n" {
 		t.Errorf("Mac has %q, err %v; want %q", got, err, "from the phone\n")
+	}
+}
+
+// pick has each of devices sync library id with the others, as the user
+// ticks them: a library syncs with no device until then.
+func pick(t *testing.T, id string, devices ...*Synk) {
+	t.Helper()
+	for _, d := range devices {
+		var others []string
+		for _, o := range devices {
+			if o != d {
+				others = append(others, o.n.Device.DeviceID)
+			}
+		}
+		list, _ := json.Marshal(others)
+		if out := bridge(t, d.SetLibraryDevices(id, string(list))); strings.HasPrefix(out, "error:") {
+			t.Fatalf("SetLibraryDevices on %s: %s", d.n.Device.Name, out)
+		}
+	}
+}
+
+// A library the phone adds syncs with no device until the user picks the
+// Mac: its status lists no device to sync with, the devices a session is
+// allowed for.
+func TestAPhonesLibrarySyncsOnlyWithDevicesItPicks(t *testing.T) {
+	mac, phone := openTest(t, "Studio Mac"), openTest(t, "iPhone")
+	if err := engine.Pair(mac.n, phone.n); err != nil {
+		t.Fatal(err)
+	}
+	if out := bridge(t, phone.AddLibrary("obsidian", "", filepath.Join(t.TempDir(), "phone"))); strings.HasPrefix(out, "error:") {
+		t.Fatalf("AddLibrary: %s", out)
+	}
+	devices := func() []string {
+		var ids []string
+		for _, d := range statusOf(t, phone).Libraries[0].Devices {
+			ids = append(ids, d.DeviceID)
+		}
+		return ids
+	}
+	if got := devices(); len(got) != 0 {
+		t.Fatalf("a new library syncs with %q before any device is picked", got)
+	}
+	for _, bad := range []string{"", "null", "{}", `"one"`} {
+		if out := bridge(t, phone.SetLibraryDevices("obsidian", bad)); !strings.HasPrefix(out, "error:") {
+			t.Errorf("devices %q were accepted: %s", bad, out)
+		}
+	}
+	if out := bridge(t, phone.SetLibraryDevices("nope", "[]")); !strings.HasPrefix(out, "error:") {
+		t.Errorf("a library that doesn't exist: %s", out)
+	}
+	macID, _ := json.Marshal([]string{mac.n.Device.DeviceID})
+	if out := bridge(t, phone.SetLibraryDevices("obsidian", string(macID))); strings.HasPrefix(out, "error:") {
+		t.Fatalf("picking the Mac: %s", out)
+	}
+	if got := devices(); !slices.Equal(got, []string{mac.n.Device.DeviceID}) {
+		t.Fatalf("after picking the Mac, syncs with %q", got)
+	}
+	if out := bridge(t, phone.SetLibraryDevices("obsidian", "[]")); strings.HasPrefix(out, "error:") {
+		t.Fatalf("picking none: %s", out)
+	}
+	if got := devices(); len(got) != 0 {
+		t.Fatalf("after picking none, syncs with %q", got)
 	}
 }

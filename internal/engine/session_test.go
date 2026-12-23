@@ -949,10 +949,13 @@ func joinOffer(t *testing.T, n *Node, addr string, sess *pairing.Session, finger
 
 // library enables a library on n, shared with the devices in share, or
 // with every paired device, and returns its folder.
+// library enables a library that syncs with the devices share names or,
+// with none named, with every paired device, as if the user ticked them
+// all: a new library syncs with no device until the user picks some.
 func library(t testing.TB, n *Node, id string, share ...string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), id)
-	must(t, n.EnableLibrary(config.Library{ID: id, Preset: "custom", Path: dir, ShareWith: share}))
+	must(t, n.EnableLibrary(config.Library{ID: id, Preset: "custom", Path: dir, ShareWith: share, ShareAll: len(share) == 0}))
 	return dir
 }
 

@@ -205,10 +205,32 @@ final class SynkModel: ObservableObject {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let library: SynkLibrary = try decodeBridge(engine.addLibrary(preset.id, label: "", path: folder.path))
             _ = library
-            libraryMessage = "Added \(preset.name)."
+            libraryMessage = "Added \(preset.name). Pick the devices it syncs with on its page."
             await refresh()
         } catch {
             libraryMessage = "Adding failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Whether a library syncs with a device. A library syncs only with
+    /// the devices the user picks (decision 0026).
+    func syncs(_ library: LibraryState, with peer: SynkPeer) -> Bool {
+        library.devices.contains { $0.deviceId == peer.deviceId }
+    }
+
+    /// Turns syncing a library with one device on or off.
+    func setSyncs(_ library: LibraryState, with peer: SynkPeer, _ on: Bool) async {
+        guard let engine else { return }
+        var devices = library.devices.map(\.deviceId).filter { $0 != peer.deviceId }
+        if on {
+            devices.append(peer.deviceId)
+        }
+        do {
+            let list = try bridgeList(devices)
+            let _: SynkLibrary = try decodeBridge(engine.setLibraryDevices(library.id, devices: list))
+            await refresh()
+        } catch {
+            libraryMessage = "Changing its devices failed: \(error.localizedDescription)"
         }
     }
 

@@ -150,6 +150,27 @@ final class SynkModel: NSObject, ObservableObject {
         }
     }
 
+    /// Whether a library syncs with a device. A library syncs only with
+    /// the devices the user picks (decision 0026).
+    func syncs(_ library: LibraryState, with peer: SynkPeer) -> Bool {
+        library.devices.contains { $0.deviceId == peer.deviceId }
+    }
+
+    /// Turns syncing a library with one device on or off.
+    func setSyncs(_ library: LibraryState, with peer: SynkPeer, _ on: Bool) async {
+        guard let client else { return }
+        var devices = library.devices.map(\.deviceId).filter { $0 != peer.deviceId }
+        if on {
+            devices.append(peer.deviceId)
+        }
+        do {
+            _ = try await client.share(libraryID: library.libraryID, devices: devices)
+            await refresh()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     func pause(_ library: LibraryState) async {
         guard let client else { return }
         do {
