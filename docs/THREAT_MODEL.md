@@ -77,6 +77,7 @@ What remains, said plainly:
 
 - A compromised paired device can **change or delete anything in the libraries it is shared with**, on every device that shares them. Pairing is the trust boundary; this is inherent to sync. The vault makes it recoverable, not preventable.
 - It can exhaust disk or connections within the limits above, which shows up as failed syncs, not lost data.
+- It can send an index claiming counts under this device's replica key that this device never made. This device then reads its own index as rolled back and starts a new replica key ([decision 0019](decisions/0019-an-index-is-bound-to-its-folder-and-data-folder.md)). That costs conflict copies, which keep both versions, and one session that ends with an error; nothing is replaced or deleted because of it.
 
 The mass-delete brake (a scan that would delete more than 50 files, or a tenth of a library, holds them for confirmation) applies to deletes a device's **own** scan finds. A delete that arrives from a peer is snapshotted and applied; putting the same brake on the receiving side is a possible later hardening, recorded as a limit here until then.
 

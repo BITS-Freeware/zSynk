@@ -170,7 +170,7 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `kind` | `file` or `package` |
 | `hash` | The SHA-256 of a file's content, or of a package's manifest |
 | `size` | A file's size in bytes, or the sum of a package's parts |
-| `vector` | The version vector: a counter for each device that changed the path |
+| `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of Synk are keyed by the device ID alone |
 | `deleted` | The path was deleted. The entry is a tombstone |
 | `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, or ignored here. Its content fields mean nothing |
 | `parts` | For a package, the hashes of its files, in manifest order |
@@ -180,7 +180,9 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 
 A package's manifest is a blob too: `{"kind":"package","files":[{"path":…,"hash":…,"size":…}]}` with the files sorted by path, as Go's `encoding/json` writes it. The package's hash is the SHA-256 of those bytes.
 
-A device reads at most 1,048,576 entries and 512 MiB of index. It also reads at most 65,536 parts per package, 256 devices per vector, 64 characters per device ID, and counters up to 2^53. Entries that break a rule are dropped. Dropping an entry never deletes anything, because a path missing from an index is never treated as deleted.
+A device reads at most 1,048,576 entries and 512 MiB of index. It also reads at most 65,536 parts per package, 256 keys per vector, 64 characters per vector key or device ID, and counters up to 2^53. Entries that break a rule are dropped. Dropping an entry never deletes anything, because a path missing from an index is never treated as deleted.
+
+A device never counts under a replica key that may already have been used. It starts a new replica key when it starts a library's history over: the library is added on a folder its kept index doesn't describe, or its index is missing or damaged, or comes from a data folder that was restored from a backup or copied. Its old keys stay in the vectors it already sent. When a peer's index holds a count under the device's current key that is higher than its own index has for that path, the device's index went back, from a backup or a disk image. It then starts a new replica key, gives each version it made a first count under the new key in place of its count under the old one, and ends the session with an error before anything is applied; the next session runs on the new key. Peers need nothing new for any of this: to them a replica key is one more vector key ([decision 0019](decisions/0019-an-index-is-bound-to-its-folder-and-data-folder.md)).
 
 ## Reconciling
 

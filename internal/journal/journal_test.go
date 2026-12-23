@@ -3,6 +3,7 @@ package journal
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -113,17 +114,41 @@ func TestTornFinalLineIsIgnored(t *testing.T) {
 	}
 }
 
-func TestCorruptMiddleLineIsAnError(t *testing.T) {
+// A line that can't be read before others that can is damage, not a torn
+// write. It no longer stops the journal from opening (finding E11): the
+// readable records are kept, the file as it was is copied aside, and
+// Damaged says so, so nothing it staged is cleaned up as nobody's.
+func TestACorruptMiddleLineIsSetAside(t *testing.T) {
 	dir := t.TempDir()
 	l, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(l.Path(), []byte("{not json\n{\"id\":\"a\",\"status\":\"started\"}\n"), 0o600); err != nil {
+	damaged := "{not json\n{\"id\":\"a\",\"status\":\"started\",\"folderId\":\"lib\"}\n"
+	if err := os.WriteFile(l.Path(), []byte(damaged), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(dir); err == nil {
-		t.Fatal("a corrupt line before valid records was ignored")
+	l2, err := Open(dir)
+	if err != nil {
+		t.Fatalf("a damaged line stopped the journal from opening: %v", err)
+	}
+	if l2.Damaged() != 1 {
+		t.Fatalf("Damaged() = %d, want 1", l2.Damaged())
+	}
+	if inc := l2.Incomplete("lib"); len(inc) != 1 || inc[0].ID != "a" {
+		t.Fatalf("the readable record after the damage was lost: %+v", inc)
+	}
+	kept, err := filepath.Glob(l.Path() + ".damaged-*")
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the damaged journal wasn't copied aside: %v %v", kept, err)
+	}
+	raw, err := os.ReadFile(kept[0])
+	if err != nil || string(raw) != damaged {
+		t.Fatalf("the copy differs from the damaged journal: %q %v", raw, err)
+	}
+	l3, err := Open(dir)
+	if err != nil || l3.Damaged() != 0 {
+		t.Fatalf("reopening the repaired journal: %d damaged, %v", l3.Damaged(), err)
 	}
 }
 

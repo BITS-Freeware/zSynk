@@ -39,12 +39,21 @@ type AdvanceOptions struct {
 	// so the scan's are ignored: known paths keep theirs, and new files
 	// aren't executable.
 	NoExec bool
+	// Replica is the key this device's new versions bump in their version
+	// vectors. Empty means the device ID. A device that may have lost part
+	// of its index counts under a new key, so it never uses a counter twice
+	// (decision 0019).
+	Replica string
 }
 
 // Advance builds the next index from a previous index and a fresh scan.
 // Tombstones are created only when a previously known live path is
 // confirmed gone; their paths are returned.
 func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions) (*Index, []string) {
+	key := opts.Replica
+	if key == "" {
+		key = deviceID
+	}
 	next := NewIndex("", deviceID)
 	if prev != nil {
 		next.FolderID = prev.FolderID
@@ -73,7 +82,7 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 				if opts.NoExec {
 					s.Exec = old.Exec && s.Kind == KindFile
 				}
-				next.Entries[p] = evolve(old, s, deviceID)
+				next.Entries[p] = evolve(old, s, deviceID, key)
 				delete(seen, p)
 				continue
 			}
@@ -92,7 +101,7 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 				tomb := old
 				tomb.Deleted = true
 				tomb.Incomplete = false
-				tomb.Vector = vector.Clone(old.Vector).Bump(deviceID)
+				tomb.Vector = vector.Clone(old.Vector).Bump(key)
 				tomb.By = deviceID
 				next.Entries[p] = tomb
 				deleted = append(deleted, p)
@@ -100,7 +109,7 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 		}
 	}
 	for p, s := range seen {
-		next.Entries[p] = newFromScan(s, deviceID)
+		next.Entries[p] = newFromScan(s, deviceID, key)
 	}
 	sort.Strings(deleted)
 	return next, deleted
@@ -120,15 +129,17 @@ func underAny(set map[string]bool, p string) bool {
 	return set["."]
 }
 
-func evolve(old Entry, s ScanItem, deviceID string) Entry {
+// evolve is old as the scan found it now. A new version records deviceID as
+// the device that made it and bumps key in its vector.
+func evolve(old Entry, s ScanItem, deviceID, key string) Entry {
 	if s.Incomplete {
 		old.Incomplete = true
 		return old
 	}
 	if old.Deleted {
 		// Bumped past the tombstone, so the new file wins over the delete.
-		e := newFromScan(s, deviceID)
-		e.Vector = vector.Clone(old.Vector).Bump(deviceID)
+		e := newFromScan(s, deviceID, key)
+		e.Vector = vector.Clone(old.Vector).Bump(key)
 		return e
 	}
 	if s.Hash == old.Hash && s.Kind == old.Kind && s.Exec == old.Exec {
@@ -144,11 +155,11 @@ func evolve(old Entry, s ScanItem, deviceID string) Entry {
 	old.Incomplete = false
 	old.Parts = s.Parts
 	old.Meta = Meta{Exec: s.Exec, MTime: s.MTime, By: deviceID}
-	old.Vector = vector.Clone(old.Vector).Bump(deviceID)
+	old.Vector = vector.Clone(old.Vector).Bump(key)
 	return old
 }
 
-func newFromScan(s ScanItem, deviceID string) Entry {
+func newFromScan(s ScanItem, deviceID, key string) Entry {
 	e := Entry{
 		Path:       s.Path,
 		Kind:       s.Kind,
@@ -159,7 +170,7 @@ func newFromScan(s ScanItem, deviceID string) Entry {
 		Vector:     vector.New(),
 	}
 	if !s.Incomplete {
-		e.Vector = e.Vector.Bump(deviceID)
+		e.Vector = e.Vector.Bump(key)
 		e.Meta = Meta{Exec: s.Exec, MTime: s.MTime, By: deviceID}
 	}
 	return e

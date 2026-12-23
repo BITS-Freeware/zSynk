@@ -173,3 +173,18 @@ func TestRecoverSweepsAbandonedStaging(t *testing.T) {
 	must(t, f.env.Recover())
 	f.wantNoStaging()
 }
+
+// A damaged journal may have lost the line that kept a transaction open, so
+// staging that looks abandoned is kept rather than swept (finding E11).
+func TestRecoverKeepsStagingWhenTheJournalIsDamaged(t *testing.T) {
+	f := newFixture(t)
+	f.write(stagingDir+"/tx-00000000000000d5/old", "set aside by a transaction whose record was lost")
+	must(t, os.WriteFile(f.j.Path(), []byte("{not json\n{\"id\":\"x\",\"status\":\"committed\",\"folderId\":\"lib\"}\n"), 0o600))
+	j, err := journal.Open(filepath.Dir(f.j.Path()))
+	must(t, err)
+	f.env.Journal = j
+	must(t, f.env.Recover())
+	if _, err := os.Stat(f.abs(stagingDir + "/tx-00000000000000d5/old")); err != nil {
+		t.Fatalf("recovery swept staging a damaged journal can't account for: %v", err)
+	}
+}

@@ -96,6 +96,11 @@ func (e *Env) Recover() error {
 			return err
 		}
 	}
+	if e.Journal.Damaged() > 0 {
+		// A lost line may have been the one that said a transaction was
+		// still open; what it staged stays until the user looks.
+		return nil
+	}
 	ents, err := fs.ReadDir(e.root.FS(), stagingDir)
 	if err != nil {
 		return err

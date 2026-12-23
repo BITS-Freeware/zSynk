@@ -54,6 +54,18 @@ type Node struct {
 	// large file takes as long as the network needs.
 	idleTimeout time.Duration
 	indexes     map[string]*reconcile.Index
+	// binds tie each index to its folder and this data folder, and name the
+	// key this device counts its versions under (decision 0019); instance
+	// names this data folder.
+	binds    map[string]*binding
+	instance string
+	// notices say what the engine did to keep a library safe that the user
+	// should know about, such as starting a new history.
+	notices map[string]string
+	// holdAll lists the libraries whose next scan holds every delete it
+	// finds, because the journal that would say what an interrupted apply
+	// left behind was damaged.
+	holdAll map[string]bool
 	// caches are the libraries' scan caches; saved are the index files as
 	// last written, and gens count the times each index changed.
 	caches map[string]*scan.Cache
@@ -160,6 +172,10 @@ func open(dataDir, deviceName string) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	instance, err := loadInstance(dataDir)
+	if err != nil {
+		return nil, err
+	}
 	n := &Node{
 		DataDir:       dataDir,
 		Device:        dev,
@@ -172,6 +188,10 @@ func open(dataDir, deviceName string) (*Node, error) {
 		Log:           slog.New(slog.DiscardHandler),
 		idleTimeout:   5 * time.Minute,
 		indexes:       map[string]*reconcile.Index{},
+		binds:         map[string]*binding{},
+		instance:      instance,
+		notices:       map[string]string{},
+		holdAll:       map[string]bool{},
 		caches:        map[string]*scan.Cache{},
 		saved:         map[string][]byte{},
 		gens:          map[string]uint64{},
@@ -189,7 +209,80 @@ func open(dataDir, deviceName string) (*Node, error) {
 	if err := n.loadIndexes(); err != nil {
 		return nil, err
 	}
+	if err := n.loadHolds(); err != nil {
+		return nil, err
+	}
+	if bad := j.Damaged(); bad > 0 {
+		// The journal can't say for sure what an interrupted apply left
+		// behind, so a file one left missing must not leave as a delete.
+		for _, l := range cfg.Libraries {
+			n.holdAll[l.ID] = true
+		}
+		if err := n.saveHolds(); err != nil {
+			return nil, err
+		}
+		n.Log.Warn("the journal was damaged; its readable records were kept, and deletes are held at each library's next scan", "lines", bad)
+	}
+	for id := range n.holdAll {
+		n.addNotice(id, "the journal of changes in progress was damaged; deletes found here are held until you confirm or restore them")
+	}
 	return n, nil
+}
+
+// holdsPath lists the libraries whose next scan holds every delete.
+func (n *Node) holdsPath() string {
+	return filepath.Join(n.DataDir, "holds.json")
+}
+
+func (n *Node) loadHolds() error {
+	raw, err := os.ReadFile(n.holdsPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var ids []string
+	if err := json.Unmarshal(raw, &ids); err != nil {
+		// Unreadable, it can only mean holding everything.
+		for _, l := range n.Config.Libraries {
+			ids = append(ids, l.ID)
+		}
+	}
+	for _, id := range ids {
+		n.holdAll[id] = true
+	}
+	return nil
+}
+
+// saveHolds records which libraries hold every delete, so a restart
+// doesn't let go of them.
+func (n *Node) saveHolds() error {
+	if len(n.holdAll) == 0 {
+		err := os.Remove(n.holdsPath())
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	ids := make([]string, 0, len(n.holdAll))
+	for id := range n.holdAll {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(n.holdsPath(), raw, 0o600)
+}
+
+// addNotice adds what the engine did to a library's notices.
+func (n *Node) addNotice(id, notice string) {
+	if have := n.notices[id]; have != "" && have != notice {
+		notice = have + "; " + notice
+	}
+	n.notices[id] = notice
 }
 
 func (n *Node) SaveConfig() error {
@@ -206,37 +299,15 @@ func (n *Node) indexPath(folderID string) string {
 	return filepath.Join(n.DataDir, "indexes", folderID+".json")
 }
 
-func (n *Node) loadIndexes() error {
-	dir := filepath.Join(n.DataDir, "indexes")
-	_ = os.MkdirAll(dir, 0o700)
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range ents {
-		if filepath.Ext(e.Name()) != ".json" {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return err
-		}
-		idx := reconcile.NewIndex("", "")
-		if err := json.Unmarshal(b, idx); err != nil {
-			return err
-		}
-		if idx.Entries == nil {
-			idx.Entries = map[string]reconcile.Entry{}
-		}
-		n.indexes[idx.FolderID] = idx
-	}
-	return nil
-}
-
 // saveIndex writes a library's index if it changed since it was last
 // written, and counts the change.
 func (n *Node) saveIndex(idx *reconcile.Index) error {
-	b, err := json.MarshalIndent(idx, "", "  ")
+	bind := n.binds[idx.FolderID]
+	if bind == nil {
+		return fmt.Errorf("engine: library %s has no binding", idx.FolderID)
+	}
+	bind.Instance = n.instance
+	b, err := json.MarshalIndent(indexFile{idx, *bind}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -311,11 +382,8 @@ func (n *Node) scanLocked(id string) (res *scan.Result, err error) {
 			n.Log.Info("scanning again", "library", id)
 		}
 	}()
-	prev := n.indexes[id]
-	if prev == nil {
-		prev = reconcile.NewIndex(id, n.Device.DeviceID)
-	}
-	if err := ensureMarker(lib.Path, prev); err != nil {
+	prev, err := n.bindLocked(lib)
+	if err != nil {
 		return nil, err
 	}
 	if !n.recovered[id] {
@@ -333,9 +401,15 @@ func (n *Node) scanLocked(id string) (res *scan.Result, err error) {
 		// Without its cache, the next scan reads the files again.
 		_ = n.saveCache(id, cache)
 	}
-	opts := reconcile.AdvanceOptions{Unconfirmed: res.Unconfirmed, Ignored: ig.Match, NoExec: !execBits(lib.Path)}
+	opts := reconcile.AdvanceOptions{Unconfirmed: res.Unconfirmed, Ignored: ig.Match, NoExec: !execBits(lib.Path), Replica: n.binds[id].Replica}
 	next, deleted := reconcile.Advance(prev, n.Device.DeviceID, res.Items, opts)
-	held := brake(prev, next, deleted, n.confirmed[id])
+	held := brake(prev, next, deleted, n.confirmed[id], n.holdAll[id])
+	if len(held) == 0 && n.holdAll[id] {
+		delete(n.holdAll, id)
+		if err := n.saveHolds(); err != nil {
+			return nil, err
+		}
+	}
 	if held != nil {
 		opts.Hold = setOf(held)
 		next, _ = reconcile.Advance(prev, n.Device.DeviceID, res.Items, opts)
@@ -535,6 +609,9 @@ func (n *Node) PullFrom(remote *reconcile.Index, get func(hash string) ([]byte, 
 		return fmt.Errorf("engine: library %s not enabled", remote.FolderID)
 	}
 	if _, err := n.scanLocked(lib.ID); err != nil {
+		return err
+	}
+	if err := n.checkRollbackLocked(lib.ID, remote); err != nil {
 		return err
 	}
 	local := n.indexes[lib.ID]
@@ -741,6 +818,10 @@ type LibraryState struct {
 	HeldDeletes []string `json:"heldDeletes,omitempty"`
 	// Error is why the last scan failed, if it did.
 	Error string `json:"error,omitempty"`
+	// Notice is what the engine did to keep the library safe that the
+	// user should know about, such as starting a new history after its
+	// index was damaged.
+	Notice string `json:"notice,omitempty"`
 	// Devices are the paired devices the library syncs with.
 	Devices []DeviceSync `json:"devices"`
 }
@@ -784,7 +865,7 @@ func (n *Node) Status() Status {
 		st.Peers = append(st.Peers, p)
 	}
 	for _, l := range n.Config.Libraries {
-		ls := LibraryState{Library: cloneLibrary(l), HeldDeletes: slices.Clone(n.held[l.ID]), Error: n.scanErrs[l.ID], Devices: []DeviceSync{}}
+		ls := LibraryState{Library: cloneLibrary(l), HeldDeletes: slices.Clone(n.held[l.ID]), Error: n.scanErrs[l.ID], Notice: n.notices[l.ID], Devices: []DeviceSync{}}
 		if res := n.scans[l.ID]; res != nil {
 			ls.Placeholders = slices.Clone(res.Placeholders)
 			ls.ScanErrors = slices.Clone(res.Errors)

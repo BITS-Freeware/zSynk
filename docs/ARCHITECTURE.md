@@ -23,7 +23,7 @@ Synk is a local-first, paired-device sync system. There is no required cloud acc
 ## Data path
 
 1. **Scan** the library. Packages are one entry. `.icloud` files are incomplete, never tombstones. Ignore lists hide caches, not user notes.
-2. **Advance** the folder index. A tombstone is created only if a path was live in the last committed index and is confirmed gone.
+2. **Advance** the folder index. A tombstone is created only if a path was live in the last committed index and is confirmed gone. The index is used only on the folder its `.synk` marker binds it to, and only by the data folder that wrote it; otherwise the library stops, or starts a new history under a new replica key, so a missing folder never reads as deletes and a counter is never used twice ([decision 0019](decisions/0019-an-index-is-bound-to-its-folder-and-data-folder.md)).
 3. **Reconcile** with a peer’s index using version vectors, not clocks.
    - Remote dominates → take remote.
    - Local dominates → keep local.
@@ -50,7 +50,7 @@ LAN is TCP on port 7420. When NAT would block a path, devices can use an optiona
 
 One process at a time holds the data folder, under a lock in `SYNK_DIR`. The daemon holds it while it runs; every `synk` command tries the folder first and, while a daemon is running, goes through the daemon's local API instead — loopback only, bearer-token authenticated, hostile to browsers. The apps on the device use the same API: `GET /v1/status` reports every library's state with the reason anything is stuck, and `GET /v1/events` streams what happens as it happens (a sync that failed and why, deletes held for confirmation, a device that paired or unpaired, a library paused, resumed, or removed), as server-sent events. A reader that falls behind loses events rather than slowing the daemon; what happened is still in `synk.log` and in status.
 
-`synk pause` and `synk resume` stop and restart a library's syncing without touching its files. `synk remove` stops syncing a library and keeps everything — the files, the versions in the vault, and the index — so enabling the folder again picks up where it left off. `synk unpair` forgets a paired device: the libraries stop sharing with it and its connections are refused. None of these delete user data.
+`synk pause` and `synk resume` stop and restart a library's syncing without touching its files. `synk remove` stops syncing a library and keeps everything — the files, the versions in the vault, and the index — so enabling the same folder again picks up where it left off. Enabling the library on another folder starts a new history instead, and deletes nothing. `synk unpair` forgets a paired device: the libraries stop sharing with it and its connections are refused. None of these delete user data.
 
 ## iOS
 
