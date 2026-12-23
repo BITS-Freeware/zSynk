@@ -718,7 +718,7 @@ func TestPairingThroughADeviceInTheMiddleFails(t *testing.T) {
 		_, err := transport.ReadMsg(c)
 		got <- err == nil
 	})
-	if err := b.JoinPeer(pinned, sess.Code, sess.Token, a.Fingerprint()); !errors.Is(err, ErrPairingRejected) {
+	if err := b.JoinPeer(pinned, sess.Code, sess.Token, a.Fingerprint()); !errors.Is(err, ErrOtherDevice) {
 		t.Fatalf("B paired with a key other than the offer's: %v", err)
 	}
 	<-done

@@ -402,7 +402,7 @@ func (rm *room) servePeer(slot int, c *peerConn) {
 	if errors.Is(err, errPending) {
 		c.closePeer(1009, "too much data before the other device joined")
 	}
-	if !errors.Is(err, io.EOF) {
+	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 		log.Printf("relay: room %.8s…: forward: %v", rm.name, err)
 	}
 	rm.teardown(slot, c)
