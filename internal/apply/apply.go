@@ -215,7 +215,14 @@ func (e *Env) restore(rel, stage string) error {
 	if !e.exists(old) || e.exists(rel) {
 		return nil
 	}
-	return e.root.Rename(old, rel)
+	err := rename(e.root, old, rel, renameNew)
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		return nil
+	case errors.Is(err, errNoRename):
+		return e.root.Rename(old, rel)
+	}
+	return err
 }
 
 // Apply makes the library match ops and records each applied op in idx. Ops
@@ -453,7 +460,7 @@ func (e *Env) applyConflictCopy(rel string, want target, op reconcile.Op, idx *r
 	if err := e.log(tx, journal.StatusPrepared, "set", dst, want.hash, ""); err != nil {
 		return err
 	}
-	if err := e.swap(dst, stage, want.kind == reconcile.KindPackage); err != nil {
+	if err := e.swap(dst, stage, nil); err != nil {
 		return e.rollback(tx, "set", dst, stage, err)
 	}
 	if err := e.log(tx, journal.StatusCommitted, "set", dst, want.hash, why); err != nil {
@@ -516,15 +523,16 @@ func (e *Env) applySet(rel string, want target, op reconcile.Op, idx *reconcile.
 		// Created or deleted since the scan.
 		return e.rollback(tx, "set", rel, stage, ErrChangedSinceScan)
 	}
+	var was *signature
 	if exists {
-		if err := e.snapshotUnchanged(rel, st, cur, "pre-overwrite"); err != nil {
+		if was, err = e.snapshotUnchanged(rel, st, cur, "pre-overwrite"); err != nil {
 			return e.rollback(tx, "set", rel, stage, err)
 		}
 	}
 	if err := e.log(tx, journal.StatusPrepared, "set", rel, want.hash, ""); err != nil {
 		return err
 	}
-	if err := e.swap(rel, stage, exists && (st.IsDir() || want.kind.IsFolder())); err != nil {
+	if err := e.swap(rel, stage, was); err != nil {
 		return e.rollback(tx, "set", rel, stage, err)
 	}
 	if want.kind == reconcile.KindPackage {
@@ -579,14 +587,15 @@ func (e *Env) applyDelete(op reconcile.Op, idx *reconcile.Index) error {
 	if e.MassDelete[rel] {
 		reason = vault.ReasonMassDelete
 	}
-	if err := e.snapshotUnchanged(rel, st, cur, reason); err != nil {
+	was, err := e.snapshotUnchanged(rel, st, cur, reason)
+	if err != nil {
 		return e.rollback(tx, "delete", rel, stage, err)
 	}
 	if err := e.log(tx, journal.StatusPrepared, "delete", rel, cur.Hash, ""); err != nil {
 		return err
 	}
 	// A rename is atomic even for a package; removing in place isn't.
-	if err := e.root.Rename(rel, path.Join(stage, "old")); err != nil {
+	if err := e.setAside(rel, stage, was); err != nil {
 		return e.rollback(tx, "delete", rel, stage, err)
 	}
 	_ = packages.SyncDir(e.root, path.Dir(rel))
@@ -601,25 +610,27 @@ func (e *Env) applyDelete(op reconcile.Op, idx *reconcile.Index) error {
 // snapshotUnchanged checks that rel still holds what the index recorded,
 // keeps a vault snapshot of it, and checks that nothing changed while the
 // snapshot was taken. Any failure means rel must not be replaced or deleted.
-func (e *Env) snapshotUnchanged(rel string, st fs.FileInfo, cur reconcile.Entry, reason string) error {
+// It returns rel's signature, for whoever moves rel away to check that what
+// they moved is what was kept.
+func (e *Env) snapshotUnchanged(rel string, st fs.FileInfo, cur reconcile.Entry, reason string) (*signature, error) {
 	before, err := e.signature(rel)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if ok, err := e.unchanged(rel, st, cur); err != nil || !ok {
-		return errOr(err, ErrChangedSinceScan)
+		return nil, errOr(err, ErrChangedSinceScan)
 	}
 	if err := e.snapshot(rel, st, cur.Hash, reason); err != nil {
-		return fmt.Errorf("apply: leaving %s in place because its vault snapshot failed: %w", rel, err)
+		return nil, fmt.Errorf("apply: leaving %s in place because its vault snapshot failed: %w", rel, err)
 	}
 	after, err := e.signature(rel)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if after != before {
-		return ErrChangedSinceScan
+	if *after != *before {
+		return nil, ErrChangedSinceScan
 	}
-	return nil
+	return after, nil
 }
 
 // unchanged reports whether rel still has the content the index recorded.
@@ -655,29 +666,53 @@ func (e *Env) unchanged(rel string, st fs.FileInfo, cur reconcile.Entry) (bool, 
 	}
 }
 
-// signature summarizes the attributes of rel, and of everything inside it
-// if it's a directory, that change when anything is written.
-func (e *Env) signature(rel string) (string, error) {
+// signature summarizes the attributes of a path, and of everything inside
+// it if it's a directory, that change when anything is written.
+type signature struct {
+	top    fsmeta.Stat
+	inside string
+}
+
+// moved is what of the signature a rename of the path leaves as it was. A
+// rename can change the path's own ctime, and a directory's time and size
+// go with where it is; anything new in it shows inside.
+func (s signature) moved() signature {
+	s.top.CTime = 0
+	if s.top.Mode.IsDir() {
+		s.top.MTime, s.top.Size = 0, 0
+	}
+	return s
+}
+
+func (e *Env) signature(rel string) (*signature, error) {
 	st, err := e.root.Lstat(rel)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	sig := &signature{top: fsmeta.FromInfo(st)}
 	if !st.IsDir() {
-		return fmt.Sprintf("%+v", fsmeta.FromInfo(st)), nil
+		return sig, nil
 	}
 	var b strings.Builder
 	err = fs.WalkDir(e.root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
+		if err != nil || p == rel {
 			return err
 		}
 		fi, err := d.Info()
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(&b, "%s\x00%+v\n", p, fsmeta.FromInfo(fi))
+		fmt.Fprintf(&b, "%s\x00%+v\n", strings.TrimPrefix(p, rel), fsmeta.FromInfo(fi))
 		return nil
 	})
-	return b.String(), err
+	sig.inside = b.String()
+	return sig, err
+}
+
+// holds reports whether rel is what was described, moved here since.
+func (e *Env) holds(rel string, was *signature) bool {
+	now, err := e.signature(rel)
+	return err == nil && now.moved() == was.moved()
 }
 
 func (e *Env) snapshot(rel string, st fs.FileInfo, hash, reason string) error {
@@ -777,26 +812,93 @@ func (e *Env) stagePackage(dst string, want target) ([]string, error) {
 	return parts, nil
 }
 
-// swap moves staged content to rel. A file replacing a file is one atomic
-// rename. Anything involving a directory sets the old one aside first, and
-// recovery puts it back if a crash lands between the two renames.
-func (e *Env) swap(rel, stage string, viaOld bool) error {
+// beforeMove and afterMove are called around the step that puts staged
+// content in place or takes a path away. Tests set them to save a file at
+// that moment.
+var beforeMove, afterMove = func(rel string) {}, func(rel string) {}
+
+// swap moves staged content to rel. was is the signature of what's there
+// and has a vault snapshot, or nil when nothing should be.
+//
+// An app may save rel at any moment, also between the last look at it and
+// this. So rel and the staged content trade places in one step, and what
+// came out is checked: if it isn't what the vault kept, the two trade back
+// and rel is left for the next scan. A plain rename would have replaced
+// that save without a trace.
+//
+// On a file system that can't trade two paths, a file replacing a file is
+// one plain rename, and anything involving a directory sets the old one
+// aside first; recovery puts it back if a crash lands between the two
+// renames.
+func (e *Env) swap(rel, stage string, was *signature) error {
 	if d := path.Dir(rel); d != "." {
 		if err := e.root.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
 	}
 	newPath := path.Join(stage, "new")
-	if viaOld {
-		if err := e.root.Rename(rel, path.Join(stage, "old")); err != nil {
+	ours, err := e.signature(newPath)
+	if err != nil {
+		return err
+	}
+	beforeMove(rel)
+	if was != nil {
+		err = rename(e.root, newPath, rel, renameExchange)
+	} else if err = rename(e.root, newPath, rel, renameNew); errors.Is(err, fs.ErrExist) {
+		// Created since the last look.
+		return ErrChangedSinceScan
+	}
+	switch {
+	case errors.Is(err, errNoRename):
+		if was != nil && (was.top.Mode.IsDir() || ours.top.Mode.IsDir()) {
+			if err := e.setAside(rel, stage, was); err != nil {
+				return err
+			}
+		}
+		if err := e.root.Rename(newPath, rel); err != nil {
 			return err
 		}
-	}
-	if err := e.root.Rename(newPath, rel); err != nil {
+	case errors.Is(err, fs.ErrNotExist) && !e.exists(rel):
+		// Deleted since the last look.
+		return ErrChangedSinceScan
+	case err != nil:
 		return err
+	case was != nil:
+		afterMove(rel)
+		if e.holds(newPath, was) {
+			break
+		}
+		if err := rename(e.root, newPath, rel, renameExchange); err != nil {
+			return err
+		}
+		if !e.holds(newPath, ours) {
+			// rel was saved once more in between, over the staged content.
+			// That save is the newest, so it goes back.
+			if err := rename(e.root, newPath, rel, renameExchange); err != nil {
+				return err
+			}
+		}
+		return ErrChangedSinceScan
 	}
 	// The swap has happened; failing now would roll back a finished rename.
 	_ = packages.SyncDir(e.root, path.Dir(rel))
+	return nil
+}
+
+// setAside moves rel, which had the signature was, into stage. If rel
+// changed since, it says so, and rollback puts it back.
+func (e *Env) setAside(rel, stage string, was *signature) error {
+	beforeMove(rel)
+	old := path.Join(stage, "old")
+	if err := e.root.Rename(rel, old); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ErrChangedSinceScan
+		}
+		return err
+	}
+	if !e.holds(old, was) {
+		return ErrChangedSinceScan
+	}
 	return nil
 }
 
@@ -879,7 +981,7 @@ func (e *Env) replaceFolder(rel string, want target, op reconcile.Op, idx *recon
 		idx.Entries[rel] = reconcile.Entry{Path: rel, Kind: want.kind, Hash: want.hash, Size: want.size, Vector: op.Vector, Parts: op.Parts, Meta: want.meta}
 		return nil
 	}
-	if err := e.swap(rel, stage, false); err != nil {
+	if err := e.swap(rel, stage, nil); err != nil {
 		// The folder was empty; put it back as it was.
 		_ = e.root.Mkdir(rel, 0o700)
 		return e.rollback(tx, "set", rel, stage, err)
