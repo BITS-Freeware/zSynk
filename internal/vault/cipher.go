@@ -48,9 +48,12 @@ const (
 
 	// Argon2id parameters follow the OWASP baseline for interactive use:
 	// 64 MiB of memory, three passes. On a phone or a busy Mac this is a
-	// fraction of a second, and unlocking happens once per start.
+	// fraction of a second, and unlocking happens once per start. The
+	// thread count is part of the key, so it is fixed, not the machine's
+	// core count; keycheck.json records all three.
 	argonTime    = 3
 	argonMemory  = 64 * 1024
+	argonThreads = 4
 	keycheckName = "keycheck.json"
 )
 
@@ -62,17 +65,20 @@ func hexOf(sum [sha256.Size]byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// argonParams are the Argon2id parameters a key was derived with.
+type argonParams struct {
+	time, memory uint32
+	threads      uint8
+}
+
+// defaultArgon is what new keychecks use.
+var defaultArgon = argonParams{argonTime, argonMemory, argonThreads}
+
 // deriveKey turns a passphrase and a salt into an AES-256 key. Same
-// passphrase and salt, same key; anything else, a different key.
-func deriveKey(pass string, salt []byte) []byte {
-	threads := runtime.NumCPU()
-	if threads < 1 {
-		threads = 1
-	}
-	if threads > 4 {
-		threads = 4
-	}
-	return argon2.IDKey([]byte(pass), salt, argonTime, argonMemory, uint8(threads), keyBytes)
+// passphrase, salt, and parameters, same key; anything else, a different
+// key.
+func deriveKey(pass string, salt []byte, p argonParams) []byte {
+	return argon2.IDKey([]byte(pass), salt, p.time, p.memory, p.threads, keyBytes)
 }
 
 // chunkNonce derives the nonce of one chunk from the file's random base.
@@ -205,6 +211,7 @@ func sealFile(key []byte, src io.Reader, dest string) (int64, error) {
 		return 0, err
 	}
 	chunk := make([]byte, chunkBytes)
+	sealed := make([]byte, 0, chunkBytes+gcm.Overhead())
 	var size int64
 	for i := uint64(0); ; i++ {
 		n, rerr := io.ReadFull(src, chunk)
@@ -215,7 +222,8 @@ func sealFile(key []byte, src io.Reader, dest string) (int64, error) {
 		} else if rerr != nil {
 			return 0, rerr
 		}
-		if _, err := out.Write(gcm.Seal(nil, chunkNonce(base, i), chunk[:n], nil)); err != nil {
+		sealed = gcm.Seal(sealed[:0], chunkNonce(base, i), chunk[:n], nil)
+		if _, err := out.Write(sealed); err != nil {
 			return 0, err
 		}
 		size += int64(n)
@@ -274,6 +282,7 @@ func openFileTo(key []byte, src, dest string) error {
 	}
 	defer out.Close()
 	sealed := make([]byte, chunkBytes+16)
+	plain := make([]byte, 0, chunkBytes)
 	var got uint64
 	for i := uint64(0); ; i++ {
 		n, rerr := io.ReadFull(f, sealed)
@@ -285,7 +294,7 @@ func openFileTo(key []byte, src, dest string) error {
 		if n == 0 {
 			break
 		}
-		chunk, err := gcm.Open(nil, chunkNonce(base, i), sealed[:n], nil)
+		chunk, err := gcm.Open(plain[:0], chunkNonce(base, i), sealed[:n], nil)
 		if err != nil {
 			return fmt.Errorf("vault: envelope chunk %d failed authentication", i)
 		}
@@ -313,7 +322,35 @@ type keycheckInfo struct {
 	Salt   string `json:"salt"`
 	Time   uint32 `json:"time"`
 	Memory uint32 `json:"memoryKiB"`
-	Check  string `json:"check"`
+	// Threads is left out by keychecks written before it was recorded,
+	// when it was the writing machine's core count, up to 4.
+	Threads uint8  `json:"threads,omitempty"`
+	Check   string `json:"check"`
+}
+
+// candidates are the parameters the keycheck's key may have been derived
+// with: those it records, or for a keycheck without a thread count, each
+// count it may have used, this machine's first. Parameters out of bounds
+// are refused before any work is done.
+func (info keycheckInfo) candidates() ([]argonParams, error) {
+	t, m := info.Time, info.Memory
+	if t == 0 && m == 0 {
+		t, m = argonTime, argonMemory
+	}
+	if t < 1 || t > 16 || m < 8*1024 || m > 1024*1024 || info.Threads > 16 {
+		return nil, errors.New("vault: keycheck parameters out of bounds")
+	}
+	if info.Threads > 0 {
+		return []argonParams{{t, m, info.Threads}}, nil
+	}
+	here := uint8(min(max(runtime.NumCPU(), 1), 4))
+	out := []argonParams{{t, m, here}}
+	for n := uint8(4); n >= 1; n-- {
+		if n != here {
+			out = append(out, argonParams{t, m, n})
+		}
+	}
+	return out, nil
 }
 
 const keycheckMagic = "synk-vault-keycheck-1"
@@ -327,18 +364,23 @@ func writeKeycheck(root, passphrase string) error {
 	if _, err := rand.Read(salt); err != nil {
 		return err
 	}
-	key := deriveKey(passphrase, salt)
+	key := deriveKey(passphrase, salt, defaultArgon)
 	sealed, err := sealBytes(key, []byte(keycheckPayload))
 	if err != nil {
 		return err
 	}
 	info := keycheckInfo{
-		Magic:  keycheckMagic,
-		Salt:   hex.EncodeToString(salt),
-		Time:   argonTime,
-		Memory: argonMemory,
-		Check:  base64.StdEncoding.EncodeToString(sealed),
+		Magic:   keycheckMagic,
+		Salt:    hex.EncodeToString(salt),
+		Time:    defaultArgon.time,
+		Memory:  defaultArgon.memory,
+		Threads: defaultArgon.threads,
+		Check:   base64.StdEncoding.EncodeToString(sealed),
 	}
+	return saveKeycheck(root, info)
+}
+
+func saveKeycheck(root string, info keycheckInfo) error {
 	b, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return err
@@ -367,16 +409,29 @@ func keycheckKey(root, passphrase string) ([]byte, error) {
 	if err != nil || len(salt) != saltBytes {
 		return nil, errors.New("vault: unreadable keycheck")
 	}
-	key := deriveKey(passphrase, salt)
 	sealed, err := base64.StdEncoding.DecodeString(info.Check)
 	if err != nil {
 		return nil, errors.New("vault: unreadable keycheck")
 	}
-	payload, err := openBytes(key, sealed)
-	if err != nil || string(payload) != keycheckPayload {
-		return nil, fmt.Errorf("%w: the passphrase does not open this vault", ErrVaultLocked)
+	candidates, err := info.candidates()
+	if err != nil {
+		return nil, err
 	}
-	return key, nil
+	for _, p := range candidates {
+		key := deriveKey(passphrase, salt, p)
+		payload, err := openBytes(key, sealed)
+		if err != nil || string(payload) != keycheckPayload {
+			continue
+		}
+		if info.Threads == 0 {
+			// Record what worked, so the next open derives once. The key
+			// is the same either way, so a failed write costs only time.
+			info.Time, info.Memory, info.Threads = p.time, p.memory, p.threads
+			_ = saveKeycheck(root, info)
+		}
+		return key, nil
+	}
+	return nil, fmt.Errorf("%w: the passphrase does not open this vault", ErrVaultLocked)
 }
 
 // vaultKeyFor answers: is this vault encrypted, and what key opens it?

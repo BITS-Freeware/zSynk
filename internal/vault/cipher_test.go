@@ -166,18 +166,18 @@ func TestOpenFileToRejectsPlainFile(t *testing.T) {
 
 func TestDeriveKeyDeterministicAndSalted(t *testing.T) {
 	salt := mustSalt(t)
-	a := deriveKey("correct horse battery staple", salt)
-	b := deriveKey("correct horse battery staple", salt)
+	a := deriveKey("correct horse battery staple", salt, defaultArgon)
+	b := deriveKey("correct horse battery staple", salt, defaultArgon)
 	if !bytes.Equal(a, b) {
 		t.Fatal("same passphrase and salt derived different keys")
 	}
 	if len(a) != keyBytes {
 		t.Fatalf("key is %d bytes, want %d", len(a), keyBytes)
 	}
-	if bytes.Equal(a, deriveKey("correct horse battery staple", mustSalt(t))) {
+	if bytes.Equal(a, deriveKey("correct horse battery staple", mustSalt(t), defaultArgon)) {
 		t.Fatal("a different salt must derive a different key")
 	}
-	if bytes.Equal(a, deriveKey("wrong horse", salt)) {
+	if bytes.Equal(a, deriveKey("wrong horse", salt, defaultArgon)) {
 		t.Fatal("a different passphrase must derive a different key")
 	}
 }

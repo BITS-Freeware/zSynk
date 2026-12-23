@@ -502,7 +502,7 @@ func TestVaultEncryptExistingVersions(t *testing.T) {
 		return nil
 	}))
 	// The wrong key opens nothing: a key that can't open the keycheck.
-	wrong := deriveKey("wrong horse", make([]byte, saltBytes))
+	wrong := deriveKey("wrong horse", make([]byte, saltBytes), defaultArgon)
 	if _, err := Open(root, wrong); !errors.Is(err, ErrVaultLocked) {
 		t.Fatalf("a wrong key gave %v, want ErrVaultLocked", err)
 	}

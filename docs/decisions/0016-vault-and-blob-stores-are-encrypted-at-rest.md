@@ -28,12 +28,26 @@ passphrase.
   bytes. A `keycheck.json` file — salt plus a sealed check value — lets
   the node verify a passphrase before it has opened anything, and a
   wrong passphrase fails fast with `ErrVaultLocked` instead of corrupting
-  reads.
+  reads. (Amended 2026-12-17: the thread count was the machine's core
+  count up to four, and wasn't recorded, so a data folder moved to a
+  machine with fewer cores read its passphrase as wrong. It is four on
+  every machine now, and `keycheck.json` records the passes, the memory,
+  and the threads, which opening reads back and bounds. A keycheck from
+  before opens with each count from one to four tried, and gains its
+  count.)
 - **Migration is crash-safe.** Sealed and plain files coexist: a sealed
   file is recognized by its magic and decrypted, a plain file is read as
   is. Enabling seals everything in place, file by file, atomically; a
   crash mid-migration leaves a mixed store that both modes can read.
-  Disabling unseals the same way.
+  Disabling unseals the same way. (Amended 2026-12-17: disabling removed
+  the keycheck, and with it the salt, before unsealing the blob store, so
+  a failure in between left sealed blobs nothing could open. The keycheck
+  now goes last, and running it again after a failure finishes. Enabling
+  marks the vault as being sealed until the blob store is sealed too;
+  opening the data folder with the passphrase, or enabling again with it,
+  finishes an interrupted run, where before the plain blobs stayed plain.
+  Sealing and unsealing in place stream a chunk at a time, where before
+  they read the whole file into memory twice.)
 - **Quarantine names.** When the vault is encrypted, quarantined content
   is stored under a fixed label instead of the original file name, so
   user content names do not appear on disk in an encrypted vault.
