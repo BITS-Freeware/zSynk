@@ -17,10 +17,12 @@ import UniformTypeIdentifiers
 /// changes. The app signals the working set after the engine writes
 /// files; the system then pulls the changes from here.
 final class FileProviderManager: NSObject, NSFileProviderReplicatedExtension {
+    private let domain: NSFileProviderDomain
     private let root: URL
     private let stateURL: URL
 
     init(domain: NSFileProviderDomain) {
+        self.domain = domain
         self.root = FileProviderModel.librariesRoot()
         self.stateURL = FileProviderModel.stateFileURL()
         super.init()
@@ -63,11 +65,22 @@ final class FileProviderManager: NSObject, NSFileProviderReplicatedExtension {
                        request: NSFileProviderRequest,
                        completionHandler: @escaping (URL?, NSFileProviderItem?, Error?) -> Void) -> Progress {
         let progress = Progress()
-        let url = FileProviderModel.url(forID: identifier.rawValue, root: root)
-        if let item = FileProviderModel.liveItem(forID: identifier.rawValue, root: root), !item.isDirectory {
-            completionHandler(url, SynkFileProviderItem(item: item), nil)
-        } else {
-            completionHandler(nil, nil, FileProviderModel.notFoundError(identifier))
+        // The system takes control of the file handed to it, so it gets a
+        // copy in the domain's temporary folder, never the library's own
+        // file (FileProviderModel.contentsForSystem).
+        do {
+            guard let manager = NSFileProviderManager(for: domain) else {
+                throw FileProviderModel.handoverError()
+            }
+            let directory = try manager.temporaryDirectoryURL()
+            if let handed = try FileProviderModel.contentsForSystem(id: identifier.rawValue, root: root,
+                                                                    directory: directory) {
+                completionHandler(handed.url, SynkFileProviderItem(item: handed.item), nil)
+            } else {
+                completionHandler(nil, nil, FileProviderModel.notFoundError(identifier))
+            }
+        } catch {
+            completionHandler(nil, nil, error)
         }
         progress.totalUnitCount = 1
         progress.completedUnitCount = 1

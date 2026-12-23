@@ -180,6 +180,66 @@ final class FileProviderModelTests: XCTestCase {
         XCTAssertNil(FileProviderModel.liveItem(forID: "synk/Obsidian/missing.md", root: root))
     }
 
+    /// The system takes control of the file fetchContents hands it and
+    /// may move or delete it. That must never reach the library's own
+    /// file, which the engine would scan as deleted and then delete on
+    /// every paired device.
+    func testFilesHandedToTheSystemAreCopies() throws {
+        try makeTree()
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("synk-fp-handover-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let id = "synk/Obsidian/note.md"
+        let original = FileProviderModel.url(forID: id, root: root)
+
+        let handed = try XCTUnwrap(FileProviderModel.contentsForSystem(id: id, root: root, directory: temp))
+        XCTAssertNotEqual(realpath(handed.url.path), realpath(original.path),
+                          "the library's own file must never be handed over")
+        XCTAssertEqual(realpath(handed.url.deletingLastPathComponent().path), realpath(temp.path),
+                       "the copy goes in the domain's temporary folder")
+        XCTAssertEqual(try String(contentsOf: handed.url, encoding: .utf8), "hello")
+        XCTAssertEqual(handed.item.id, id)
+        XCTAssertEqual(handed.item.name, "note.md")
+        XCTAssertEqual(handed.item.size, 5)
+
+        // What the system may do with the file it was handed.
+        try FileManager.default.removeItem(at: handed.url)
+        XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "hello",
+                       "the library's file must outlive the copy")
+
+        XCTAssertNil(try FileProviderModel.contentsForSystem(id: "synk/Obsidian", root: root, directory: temp),
+                     "a folder has no contents to hand over")
+        XCTAssertNil(try FileProviderModel.contentsForSystem(id: "synk/Obsidian/missing.md", root: root,
+                                                             directory: temp))
+    }
+
+    /// The system tells that a file it already fetched has changed only by
+    /// its version; without one, Files keeps showing the old content.
+    func testItemVersionsFollowContent() throws {
+        try makeTree()
+        let id = "synk/Obsidian/note.md"
+        let before = try XCTUnwrap(FileProviderModel.liveItem(forID: id, root: root))
+        let again = try XCTUnwrap(FileProviderModel.liveItem(forID: id, root: root))
+        XCTAssertEqual(SynkFileProviderItem(item: before).itemVersion.contentVersion,
+                       SynkFileProviderItem(item: again).itemVersion.contentVersion,
+                       "an unchanged file keeps its version")
+
+        let url = FileProviderModel.url(forID: id, root: root)
+        try "hello, world".write(to: url, atomically: true, encoding: .utf8)
+        let after = try XCTUnwrap(FileProviderModel.liveItem(forID: id, root: root))
+        XCTAssertNotEqual(SynkFileProviderItem(item: before).itemVersion.contentVersion,
+                          SynkFileProviderItem(item: after).itemVersion.contentVersion)
+        XCTAssertNotEqual(SynkFileProviderItem(item: before).itemVersion.metadataVersion,
+                          SynkFileProviderItem(item: after).itemVersion.metadataVersion)
+
+        var sameSize = before
+        sameSize.modified = before.modified.addingTimeInterval(1)
+        XCTAssertNotEqual(FileProviderModel.version(of: sameSize).content,
+                          FileProviderModel.version(of: before).content,
+                          "an edit that keeps the size still changes the version")
+    }
+
     func testPairLinkParsing() {
         let link = "synk://pair?v=2&code=DEADBEEF&token=***&fp=ABCD1234&addr=192.168.1.10%3A7421"
         let parsed = PairLink(link: link)
