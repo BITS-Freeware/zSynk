@@ -15,11 +15,11 @@ These keep the name Synk:
 - The `synk` command and `synk-relay`, and `SYNK_*` environment variables.
 - Code names: Go packages and types, Swift types, the Xcode project, targets, and schemes, and the Swift module (`@testable import Synk`).
 - Anything another device or an older build reads: the `.synk` marker, `synk://` links, the `X-Synk` header, the `_synk._tcp.` Bonjour type, and the advertised Bonjour names.
-- Folders on disk: the data folder and the managed `~/Documents/Synk/<App>` folders. Renaming them would move or orphan a user's identity, keys, vault, and libraries for a name only Finder shows.
+- Folders on disk that exist: the data folder and managed libraries' folders in `~/Documents/Synk/<App>`. Renaming them would move or orphan a user's identity, keys, vault, and libraries for a name only Finder shows. New managed libraries go in `~/zSynk/<App>`, outside Documents, which iCloud can sync (the audit's E10).
 - Dated history: decision records, the October 2026 assessment, and earlier STATUS log lines.
 
 ## Consequences
 
 - An install from before the rename keeps its data folder and libraries; only the names on screen change.
 - On the iPhone, Files shows the libraries under zSynk, so the presets' hints and the docs say Files → zSynk.
-- A new managed library still goes in `~/Documents/Synk/<App>`, so Finder shows a Synk folder. Moving the default to `~/Documents/zSynk` would need a migration that moves existing managed folders without breaking a library's binding (decision 0019), and is left for later.
+- A managed library made before this decision stays in `~/Documents/Synk/<App>`, so Finder shows a Synk folder there. Moving it would need a migration that keeps the library's binding (decision 0019), and is left for later; the presets still find those folders.

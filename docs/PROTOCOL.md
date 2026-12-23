@@ -152,7 +152,7 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 
 - A device asks only for blobs it lacks and needs in order to apply the other device's changes: a file's content, or a package's manifest and parts.
 - A device sends only blobs referenced by the index it sent, each at most once. A want list may be no longer than the number of distinct blobs that index references.
-- A blob may be no larger than the sender's index allows: a file's size, a package's size for each of its parts, and 64 MiB for a manifest. A `want` with an offset asks for the bytes from that offset on, so the message's `size` and the body together cover at most what the index allows. The receiver also keeps 64 MiB of disk free.
+- A blob may be no larger than the sender's index allows: a file's size, a package's size for each of its parts, and 64 MiB for a manifest. A `want` with an offset asks for the bytes from that offset on, so the message's `size` and the body together cover at most what the index allows. The receiver also keeps 64 MiB of disk free, and receives nothing while it can't read how much is free.
 - A device that asks with an offset holds those bytes itself, staged from a transfer that stopped part way. The receiver checks the whole blob's SHA-256, staged bytes and arriving bytes together, before it stores anything, and discards the staged content if it doesn't match. Staged content lives only in the receiver's own store, and is removed by garbage collection after the same grace period as unreferenced content.
 
 ## Indexes
@@ -183,7 +183,7 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `size` | A file's size in bytes, or the sum of a package's parts |
 | `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone |
 | `deleted` | The path was deleted. The entry is a tombstone |
-| `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, or ignored here. Its content fields mean nothing |
+| `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, on another volume mounted in the library, or ignored here. Its content fields mean nothing |
 | `parts` | For a package, the hashes of its files, in manifest order |
 | `exec` | The file is executable, judged by the owner's bit as Git does. Packages never are |
 | `mtime` | The version's modification time on the device that made it, in Unix nanoseconds; 0 if unknown |

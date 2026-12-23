@@ -486,7 +486,9 @@ func (n *Node) recvBlobs(r io.Reader, wants []wantEntry, remote *reconcile.Index
 			return fmt.Errorf("engine: peer sent a blob that wasn't requested")
 		}
 		delete(pending, hash)
-		if limit := limits[hash]; off+size > limit {
+		// Both are at least 0, so neither comparison can overflow, as
+		// off+size can.
+		if limit := limits[hash]; size > limit || off > limit-size {
 			return fmt.Errorf("engine: peer sent %d bytes from %d in for %s, which its index allows %d", size, off, hash, limit)
 		}
 		if err := n.roomFor(off + size); err != nil {
@@ -551,11 +553,15 @@ func (n *Node) recvBlob(hash string, size, off int64, content io.Reader) error {
 var diskAvailable = atomicfile.DiskAvailable
 
 // roomFor checks that size more bytes fit in the store and leave
-// apply.MinFree free.
+// apply.MinFree free. When it can't tell how much is free, it refuses:
+// a blob that might fill the disk waits for the next sync.
 func (n *Node) roomFor(size int64) error {
+	if size < 0 {
+		return fmt.Errorf("engine: can't make room for %d bytes", size)
+	}
 	free, err := diskAvailable(n.Store.Root)
 	if err != nil {
-		return nil
+		return fmt.Errorf("engine: receiving nothing, because the free space on the disk can't be read: %w", err)
 	}
 	if need := uint64(size) + apply.MinFree; free < need {
 		return fmt.Errorf("engine: not enough free space to receive %d bytes (have %d, and keep %d free)", size, free, apply.MinFree)

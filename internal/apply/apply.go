@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"sort"
@@ -47,7 +48,12 @@ var (
 	// here but a folder on the peer. Synk never follows links: writing
 	// through one puts content where the scanner doesn't look.
 	ErrNotADir = errors.New("apply: a folder on the path is a symlink or a file on this device")
-	errJournal = errors.New("apply: journal write failed")
+	// ErrOtherVolume means a folder on the way to a path, or the path
+	// itself, is another volume mounted in the library. A scan leaves those
+	// out, so apply does too: content written there would vanish when the
+	// volume unmounts, and the next scan would read that as a delete.
+	ErrOtherVolume = errors.New("apply: a folder on the path is another volume on this device")
+	errJournal     = errors.New("apply: journal write failed")
 )
 
 type Env struct {
@@ -60,6 +66,9 @@ type Env struct {
 	ig       *ignore.Matcher
 	// execBits is whether the library's file system keeps executable bits.
 	execBits bool
+	// volume is the file system the library's root is on, if known.
+	volume      uint64
+	volumeKnown bool
 	// MassDelete names the paths whose deletes the user confirmed as part
 	// of a mass delete. Their vault copies are held until the user
 	// releases them (decision 0021).
@@ -83,10 +92,14 @@ func Open(libRoot, folderID string, store *blob.Store, v *vault.Vault, j *journa
 		_ = r.Close()
 		return nil, err
 	}
-	return &Env{
+	e := &Env{
 		Root: libRoot, FolderID: folderID, Store: store, Vault: v, Journal: j,
 		root: r, ig: ignore.Compile(ignore.GlobalPatterns()), execBits: fsmeta.ExecBits(libRoot),
-	}, nil
+	}
+	if st, err := r.Stat("."); err == nil {
+		e.volume, e.volumeKnown = volumeOf(st)
+	}
+	return e, nil
 }
 
 func (e *Env) Close() error { return e.root.Close() }
@@ -194,35 +207,67 @@ func ordered(ops []reconcile.Op) []reconcile.Op {
 	return out
 }
 
+// diskAvailable and sameVolume measure the disks, and volumeOf names the
+// file system a file is on; tests replace them.
+var (
+	diskAvailable = atomicfile.DiskAvailable
+	sameVolume    = atomicfile.SameVolume
+	volumeOf      = fsmeta.Volume
+)
+
 func (e *Env) checkSpace(ops []reconcile.Op, idx *reconcile.Index) error {
 	var incoming, snapshots uint64
 	for _, op := range ops {
 		if op.Kind == reconcile.OpSet || op.Kind == reconcile.OpConflict {
-			incoming += uint64(op.Size) + uint64(op.ConflictSize)
+			incoming = addSize(addSize(incoming, sizeOf(op.Size)), sizeOf(op.ConflictSize))
 		}
 		if op.Kind != reconcile.OpMergeVector {
 			if cur, ok := idx.Entries[op.Path]; ok && !cur.Deleted {
-				snapshots += uint64(cur.Size)
+				snapshots = addSize(snapshots, sizeOf(cur.Size))
 			}
 		}
 	}
-	free, err := atomicfile.DiskAvailable(e.Root)
+	// When a disk's free space can't be read, nothing is written: a
+	// change that might fill the disk waits for the next sync.
+	free, err := diskAvailable(e.Root)
 	if err != nil {
-		return nil
+		return fmt.Errorf("apply: the free space in the library can't be read: %w", err)
 	}
-	if atomicfile.SameVolume(e.Root, e.Vault.Root) {
-		if need := incoming + snapshots + MinFree; free < need {
-			return fmt.Errorf("apply: not enough free space (have %d, need %d for new content and snapshots, plus %d reserve)", free, incoming+snapshots, MinFree)
+	if sameVolume(e.Root, e.Vault.Root) {
+		if need := addSize(addSize(incoming, snapshots), MinFree); free < need {
+			return fmt.Errorf("apply: not enough free space (have %d, need %d for new content and snapshots, plus %d reserve)", free, addSize(incoming, snapshots), MinFree)
 		}
 		return nil
 	}
-	if free < incoming+MinFree {
+	if free < addSize(incoming, MinFree) {
 		return fmt.Errorf("apply: not enough free space in the library (have %d, need %d plus %d reserve)", free, incoming, MinFree)
 	}
-	if vfree, err := atomicfile.DiskAvailable(e.Vault.Root); err == nil && vfree < snapshots+MinFree {
+	vfree, err := diskAvailable(e.Vault.Root)
+	if err != nil {
+		return fmt.Errorf("apply: the free space for vault snapshots can't be read: %w", err)
+	}
+	if vfree < addSize(snapshots, MinFree) {
 		return fmt.Errorf("apply: not enough free space for vault snapshots (have %d, need %d plus %d reserve)", vfree, snapshots, MinFree)
 	}
 	return nil
+}
+
+// addSize adds b bytes to a, stopping at the largest uint64 rather than
+// wrapping around to a small total that would fit.
+func addSize(a, b uint64) uint64 {
+	if sum := a + b; sum >= a {
+		return sum
+	}
+	return math.MaxUint64
+}
+
+// sizeOf is an index entry's size in bytes. A negative size, which no
+// index holds, counts as the most there is.
+func sizeOf(n int64) uint64 {
+	if n < 0 {
+		return math.MaxUint64
+	}
+	return uint64(n)
 }
 
 func (e *Env) applyOne(op reconcile.Op, idx *reconcile.Index) error {
@@ -728,20 +773,35 @@ func (e *Env) log(tx string, st journal.Status, op, rel, hash, note string) erro
 }
 
 // checkParents fails unless every existing folder on the way to rel is a
-// real directory.
+// real directory, and it and rel are on the library's own volume.
 func (e *Env) checkParents(rel string) error {
 	parts := strings.Split(rel, "/")
-	for i := 1; i < len(parts); i++ {
+	for i := 1; i <= len(parts); i++ {
 		d := strings.Join(parts[:i], "/")
 		st, exists, err := e.lstat(d)
 		if err != nil || !exists {
 			return err
 		}
-		if !st.IsDir() {
+		if st.IsDir() && e.elsewhere(st) {
+			return fmt.Errorf("%w: %s", ErrOtherVolume, d)
+		}
+		if i < len(parts) && !st.IsDir() {
 			return fmt.Errorf("%w: %s", ErrNotADir, d)
 		}
 	}
 	return nil
+}
+
+// elsewhere reports whether st is on a file system other than the
+// library root's. Only a folder's answer counts, as in the scan: some
+// file systems, such as overlayfs, give a file the device number of the
+// layer it came from.
+func (e *Env) elsewhere(st fs.FileInfo) bool {
+	if !e.volumeKnown {
+		return false
+	}
+	v, ok := volumeOf(st)
+	return ok && v != e.volume
 }
 
 func (e *Env) lstat(rel string) (fs.FileInfo, bool, error) {

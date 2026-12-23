@@ -163,7 +163,7 @@ func sealAll(root string, key []byte) error {
 		if isLeftover(d.Name()) {
 			return removeLeftover(p)
 		}
-		if isSealedPath(p) {
+		if sealedBy(key, p) {
 			return nil
 		}
 		return ignoreSealErr(key, p)
@@ -199,6 +199,9 @@ func unsealAll(root string, key []byte) error {
 		if isLeftover(d.Name()) {
 			return removeLeftover(p)
 		}
+		// The magic alone decides here: an envelope that doesn't open is
+		// damaged, and turning encryption off must stop on it rather than
+		// drop the key it needs.
 		if !isSealedPath(p) {
 			return nil
 		}
@@ -283,7 +286,7 @@ func (v *Vault) sealDir(dir string) error {
 		return err
 	}
 	p := filepath.Join(dir, "meta.json")
-	if isSealedPath(p) {
+	if sealedBy(v.key, p) {
 		return nil
 	}
 	return ignoreSealErr(v.key, p)

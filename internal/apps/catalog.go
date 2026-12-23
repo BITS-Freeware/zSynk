@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/BITS-Freeware/zSynk/internal/safepath"
@@ -107,6 +106,7 @@ func Catalog() []Preset {
 			Safety:      SafetyManaged,
 			PackageExts: []string{".pages"},
 			Discover: []string{
+				"~/zSynk/Pages",
 				"~/Documents/Synk/Pages",
 				"~/Documents/Pages",
 			},
@@ -123,6 +123,7 @@ func Catalog() []Preset {
 			Safety:      SafetyManaged,
 			PackageExts: []string{".key"},
 			Discover: []string{
+				"~/zSynk/Keynote",
 				"~/Documents/Synk/Keynote",
 				"~/Documents/Keynote",
 			},
@@ -139,6 +140,7 @@ func Catalog() []Preset {
 			Safety:      SafetyManaged,
 			PackageExts: []string{".numbers"},
 			Discover: []string{
+				"~/zSynk/Numbers",
 				"~/Documents/Synk/Numbers",
 				"~/Documents/Numbers",
 			},
@@ -184,7 +186,7 @@ func Catalog() []Preset {
 			Platforms:   []Platform{Mac, IOS},
 			Safety:      SafetyManaged,
 			PackageExts: []string{".scriv"},
-			Discover:    []string{"~/Documents/Synk/Scrivener", "~/Documents/Scrivener"},
+			Discover:    []string{"~/zSynk/Scrivener", "~/Documents/Synk/Scrivener", "~/Documents/Scrivener"},
 			Hint:        "Projects are packages. zSynk copies them atomically.",
 			Warning:     "Close the project in Scrivener before the first sync.",
 		},
@@ -195,7 +197,7 @@ func Catalog() []Preset {
 			Kind:      "notes",
 			Platforms: []Platform{Mac, IOS},
 			Safety:    SafetyManaged,
-			Discover:  []string{"~/Documents/Synk/Drafts"},
+			Discover:  []string{"~/zSynk/Drafts", "~/Documents/Synk/Drafts"},
 			Hint:      "Drafts’ own database is not a folder. Point a Drafts Action at this folder, or use Drafts’ file bookmarks.",
 		},
 		{
@@ -324,6 +326,10 @@ func expand(home, p string) string {
 	return p
 }
 
+// ManagedPath is the folder zSynk makes for a managed preset's library:
+// ~/zSynk/<App>. It's outside Documents and Desktop, which iCloud's Desktop
+// & Documents option puts in iCloud Drive. Libraries made before keep
+// their folders, which Discover still finds in ~/Documents/Synk.
 func ManagedPath(presetID string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -333,8 +339,5 @@ func ManagedPath(presetID string) (string, error) {
 	if p, ok := ByID(presetID); ok {
 		name = p.Name
 	}
-	if runtime.GOOS == "darwin" {
-		return filepath.Join(home, "Documents", "Synk", name), nil
-	}
-	return filepath.Join(home, "Synk", name), nil
+	return filepath.Join(home, "zSynk", name), nil
 }

@@ -96,6 +96,35 @@ func isSealed(raw []byte) bool {
 	return len(raw) >= len(envelopeMagic) && string(raw[:len(envelopeMagic)]) == envelopeMagic
 }
 
+// sealedBy reports whether the file at path is an envelope key opens: it
+// starts with the magic and its first chunk authenticates. A plain file
+// can start with the magic, so the magic alone decides nothing when
+// encryption is turned on or off. Every envelope has a first chunk, even
+// an empty one's.
+func sealedBy(key []byte, path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, len(envelopeMagic)+32+8)
+	if _, err := io.ReadFull(f, head); err != nil || string(head[:len(envelopeMagic)]) != envelopeMagic {
+		return false
+	}
+	gcm, err := newGCM(key)
+	if err != nil {
+		return false
+	}
+	sealed := make([]byte, chunkBytes+gcm.Overhead())
+	n, err := io.ReadFull(f, sealed)
+	if err != nil && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	base := head[len(envelopeMagic) : len(envelopeMagic)+32]
+	_, err = gcm.Open(nil, chunkNonce(base, 0), sealed[:n], nil)
+	return err == nil
+}
+
 // isSealedPath reports whether the file at path is sealed.
 func isSealedPath(path string) bool {
 	f, err := os.Open(path)
@@ -477,6 +506,8 @@ type Sealer interface {
 	OpenSealed(src, out string) error
 	// IsSealed says whether src holds a sealed envelope.
 	IsSealed(src string) bool
+	// Opens says whether src is an envelope this key opens.
+	Opens(src string) bool
 }
 
 // NewCipher adapts a vault key to the blob store's Sealer. A nil key
@@ -503,7 +534,14 @@ func (s sealer) OpenSealed(src, out string) error {
 	return openFileTo(s.key, src, out)
 }
 
-// IsSealed says whether src holds a sealed envelope.
+// IsSealed says whether src starts with the envelope's magic. An envelope
+// that doesn't open is damaged, and reading or unsealing it fails.
 func (s sealer) IsSealed(src string) bool {
 	return isSealedPath(src)
+}
+
+// Opens says whether src is an envelope this key opens. Sealing at rest
+// asks this, because a plain blob can start with the magic.
+func (s sealer) Opens(src string) bool {
+	return sealedBy(s.key, src)
 }

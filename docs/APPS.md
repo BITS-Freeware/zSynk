@@ -7,7 +7,7 @@ zSynk hides folder hunting. Each preset knows where the app usually keeps files,
 | Obsidian | User-picked vault | iCloud Drive vaults are refused; move the vault to a local folder first. Read-only on iOS in `Files → zSynk → Obsidian`. |
 | iA Writer | In-place local library | `.textbundle` is atomic. Read-only on iOS in `Files → zSynk → iA Writer`. |
 | Ulysses (On My Mac) | In-place local library | iCloud Ulysses is unsupported. External Folders are preferred. |
-| Pages / Keynote / Numbers | Managed `~/Documents/Synk/…` | Never the iCloud container. Packages swapped as a whole. |
+| Pages / Keynote / Numbers | Managed `~/zSynk/…` | Never the iCloud container. Packages swapped as a whole. Libraries made earlier keep `~/Documents/Synk/…`. |
 | Logseq, Zettlr, Typora | External folder | Pick the graph/workspace. |
 | Scrivener | Managed folder | `.scriv` is a package; close the project for first sync. |
 | Drafts | Managed folder | Drafts’ database is not a folder; point an action at zSynk. |
@@ -15,7 +15,13 @@ zSynk hides folder hunting. Each preset knows where the app usually keeps files,
 
 ## iCloud
 
+Managed libraries live in `~/zSynk`, outside Documents and Desktop. When iCloud's Desktop & Documents Folders option is on, everything in those two folders is in iCloud Drive, and zSynk can't tell yet, so it can't refuse them: keep libraries you pick yourself outside Documents and Desktop if that option is on.
+
 A folder in iCloud Drive, or in another cloud storage folder, is refused: zSynk won't sync it in place, and says to move it to a local folder and pick that. zSynk doesn't move it for you. Syncing *through* iCloud is the bug we are replacing: placeholders, eviction, and package tearing.
+
+## Drives and shares inside a library
+
+A library syncs the volume its folder is on. A drive, disk image, or network share mounted at a folder inside a library is left out: the scan lists it as skipped, and zSynk neither writes nor removes anything in it. When it unmounts, the empty folder it leaves doesn't read as deleting what it held. To sync what's on it, add it as a library of its own.
 
 ## iPhone and iPad
 

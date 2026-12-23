@@ -12,12 +12,19 @@ import (
 // that are due.
 var loopTick = 5 * time.Second
 
+// rescanEvery is how often WatchAndSync scans a library its watcher hasn't
+// reported, in case the watcher missed a change. A scan holds the node's
+// lock, so scanning an unchanged library at every tick stalls everything
+// else for as long as a large library takes to scan.
+var rescanEvery = time.Minute
+
 // tidyEvery is how often WatchAndSync removes what the store no longer
 // needs, and the versions the vault no longer keeps.
 const tidyEvery = time.Hour
 
-// WatchAndSync scans libraries when their trees change, and periodically,
-// and syncs them with paired devices when they change or resync passes.
+// WatchAndSync scans libraries when their trees change, and every
+// rescanEvery, and syncs them with paired devices when they change or
+// resync passes.
 // It returns once ctx is done and nothing it started is still running.
 func (n *Node) WatchAndSync(ctx context.Context) {
 	w := watch.New(2 * time.Second)
@@ -28,6 +35,7 @@ func (n *Node) WatchAndSync(ctx context.Context) {
 	t := time.NewTicker(loopTick)
 	defer t.Stop()
 	var tidied time.Time
+	scanned := make(map[string]time.Time)
 	for {
 		select {
 		case <-ctx.Done():
@@ -37,10 +45,11 @@ func (n *Node) WatchAndSync(ctx context.Context) {
 			libs := append([]config.Library(nil), n.Config.Libraries...)
 			n.mu.Unlock()
 			for _, l := range libs {
-				if l.Paused {
+				if l.Paused || time.Since(scanned[l.ID]) < rescanEvery {
 					continue
 				}
 				_, _ = n.ScanLibrary(l.ID)
+				scanned[l.ID] = time.Now()
 			}
 			_ = n.SyncChanged()
 			if time.Since(tidied) >= tidyEvery {

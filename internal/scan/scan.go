@@ -98,6 +98,10 @@ func Ignorer(extra []string) *ignore.Matcher {
 // isDataless is replaced in tests; only macOS has dataless files.
 var isDataless = datalessFlag
 
+// volumeOf names the file system a file or folder is on, where that can
+// be told; tests replace it.
+var volumeOf = fsmeta.Volume
+
 func Library(root string, opts Options, store *blob.Store) (*Result, error) {
 	if opts.Ignore == nil {
 		opts.Ignore = Ignorer(nil)
@@ -118,6 +122,7 @@ func Library(root string, opts Options, store *blob.Store) (*Result, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNoMarker, root)
 	}
 	s := &scanner{root: real, opts: opts, store: store, res: &Result{}, pkgIgnore: Ignorer(nil), stubs: map[string]bool{}, seen: map[string]bool{}, start: time.Now()}
+	s.volume, s.volumeKnown = volumeOf(info)
 	if c := opts.Cache; c != nil {
 		s.next = map[string]Cached{}
 		if c.Root != real {
@@ -151,6 +156,24 @@ type scanner struct {
 	next         map[string]Cached
 	cacheChanged bool
 	start        time.Time
+	// volume is the file system the library's root is on. A library
+	// syncs that one: a folder in it that is another volume, such as a
+	// mounted disk image or share, can unmount and leave an empty folder,
+	// which would read as deleting all it held.
+	volume      uint64
+	volumeKnown bool
+}
+
+// elsewhere reports whether info is on a file system other than the
+// library's root. Only a folder's answer counts: a volume is mounted on a
+// folder, and some file systems, such as overlayfs, give a file the
+// device number of the layer it came from.
+func (s *scanner) elsewhere(info fs.FileInfo) bool {
+	if !s.volumeKnown {
+		return false
+	}
+	v, ok := volumeOf(info)
+	return ok && v != s.volume
 }
 
 func (s *scanner) visit(abs string, d fs.DirEntry, err error) error {
@@ -196,6 +219,10 @@ func (s *scanner) visit(abs string, d fs.DirEntry, err error) error {
 	if err != nil {
 		s.unconfirmed(rel, err.Error())
 		return skipDir(isDir)
+	}
+	if isDir && s.elsewhere(info) {
+		s.skip(rel, "on another volume; a library syncs only its own")
+		return fs.SkipDir
 	}
 	s.seen[rel] = true
 	if isDir {

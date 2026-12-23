@@ -125,3 +125,26 @@ func TestExpandHome(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Finding E10: with iCloud's Desktop & Documents option on, everything in
+// ~/Documents is in iCloud Drive, so the folder zSynk makes for a managed
+// library must be outside Documents and Desktop.
+func TestManagedFoldersStayOutOfDocuments(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, id := range []string{"pages", "keynote", "numbers"} {
+		p, err := ManagedPath(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preset, _ := ByID(id)
+		if want := filepath.Join(home, "zSynk", preset.Name); p != want {
+			t.Errorf("%s: %s, want %s", id, p, want)
+		}
+		for _, synced := range []string{"Documents", "Desktop"} {
+			if strings.HasPrefix(p, filepath.Join(home, synced)+string(filepath.Separator)) {
+				t.Errorf("%s: %s is in %s", id, p, synced)
+			}
+		}
+	}
+}

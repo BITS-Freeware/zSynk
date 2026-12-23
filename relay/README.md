@@ -4,7 +4,7 @@ When two paired devices can't reach each other directly (NAT, different networks
 
 There are two implementations of the same protocol, and either one works:
 
-- **`synk-relay`**, the Go server in this package. `make build` builds `bin/synk-relay`; run it with `-addr :7430 -cert CERT.pem -key KEY.pem`. This is the one to run yourself, so that no user depends on a service of ours.
+- **`synk-relay`**, the Go server in this package. `make build` builds `bin/synk-relay`; run it with `-addr :7430 -cert CERT.pem -key KEY.pem`. It holds at most 1,024 rooms (`-max-rooms`), closes a room after 5 minutes with no traffic either way (`-idle`), and gives a request 10 seconds to send its headers. This is the one to run yourself, so that no user depends on a service of ours.
 - **The Cloudflare Worker** in `relay/worker`, the optional hosted convenience.
 
 ## How it works
