@@ -587,12 +587,18 @@ func (n *Node) JoinPeer(addr, code, token, fingerprint string) error {
 		}
 		fingerprint = fp
 	}
+	if fingerprint == n.Fingerprint() {
+		return fmt.Errorf("%w: this device made the offer; open it on the other device", ErrPairingRejected)
+	}
 	if _, err := pairing.Proof(code, token, pairing.RoleJoin, nil); err != nil {
 		return fmt.Errorf("%w: %v", ErrPairingRejected, err)
 	}
 	c, err := transport.Dial(addr, dialTimeout, transport.Config(n.cert, func(pub ed25519.PublicKey) error {
 		if fingerprint != "" && identity.Fingerprint(pub) != fingerprint {
 			return fmt.Errorf("%w: the device at %s isn't the one that made the offer", ErrOtherDevice, addr)
+		}
+		if identity.Fingerprint(pub) == n.Fingerprint() {
+			return fmt.Errorf("%w: %s is this device's own address", ErrOtherDevice, addr)
 		}
 		return nil
 	}))

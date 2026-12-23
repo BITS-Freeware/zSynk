@@ -76,7 +76,7 @@ proof   = hex(HMAC-SHA256(key = token bytes,
 
 Here `role` is `join` or `accept`, and `code` is upper case with dashes and spaces removed.
 
-1. The joining device dials the offer's addresses in turn until one answers, refusing any key whose fingerprint isn't the link's `fp`. It sends `pair-join` with its name, its listen port, and its `join` proof.
+1. The joining device dials the offer's addresses in turn until one answers, refusing any key whose fingerprint isn't the link's `fp`, and its own key. It sends `pair-join` with its name, its listen port, and its `join` proof.
 2. The offering device checks the proof against its offer, saves the joining device's key and name, and saves the address it connected from, with the port the joining device gave. It answers `pair-ok` with its own name, listen port, and `accept` proof, or with `error`.
 3. The joining device checks the `accept` proof, then saves the offering device's key and name, and the address it dialed.
 

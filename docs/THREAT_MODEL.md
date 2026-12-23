@@ -17,7 +17,7 @@ A zSynk device trusts, in decreasing order:
 
 1. **The user's own account.** Anything running as the user can read the data folder, the API token in it, and the keys. This is the base trust; zSynk can't defend against it (see "Other local users").
 2. **Paired devices.** After a pairing exchange, a device holds the other's public key and syncs the libraries shared with it.
-3. **The local network.** Unpaired devices on the same network can connect to the peer port but prove nothing, and get refused.
+3. **The local network.** Unpaired devices on the same network can connect to the peer port but prove nothing, and get refused. zSynk doesn't announce itself there ([decision 0032](decisions/0032-devices-pair-by-link-and-stay-quiet.md)).
 4. **Everything else**, including the internet: the peer port refuses addresses it doesn't consider local unless `allowInternetPeers` is set, and the API listens on loopback only.
 
 ## Adversaries and faults

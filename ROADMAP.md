@@ -8,6 +8,7 @@ The phases come from the [October 2026 assessment](docs/ASSESSMENT.md), which ha
 
 - **Documents first.** The safety rules in the README outrank every feature and every deadline.
 - **No required service.** Pairing, sync, and the relay all work with nothing but the user's own devices. Anything we host is optional, and a user can run their own from this repository.
+- **Quiet by default.** zSynk doesn't give out information without need. A feature that tells others more, such as announcing a device on the network, is optional and off until the user turns it on.
 - **Honest docs.** The README and docs never claim more than the code and its tests show.
 
 ## Phase 0: Stop Data Loss and Close the Open Doors (landed)
@@ -36,9 +37,9 @@ The daemon owns the data folder and the CLI goes through it (landed), with `vers
 
 ## Phase 4: Mac App (0.1.0, code complete)
 
-The daemon bundled in the app and registered as a login item; onboarding (name the device, pick apps, pair by code or QR, Bonjour discovery); a conflict center and restore view; the iCloud "move" flow; an Xcode project in the repository, built and tested in CI.
+The daemon bundled in the app and registered as a login item; onboarding (name the device, pick apps, pair by QR code or link); a conflict center and restore view; the iCloud "move" flow; an Xcode project in the repository, built and tested in CI.
 
-**Done when** someone who has never opened a terminal can pair two Macs and sync Obsidian and Keynote, and a signed build can be produced from the repository. The code side is complete (bundled daemon as login item, three-step onboarding with Bonjour discovery, conflict center and restore view, iCloud move, `make release` signing machinery); the first sentence is the maintainer's validation, and a distributable signature needs the maintainer's Developer ID certificate.
+**Done when** someone who has never opened a terminal can pair two Macs and sync Obsidian and Keynote, and a signed build can be produced from the repository. The code side is complete (bundled daemon as login item, three-step onboarding, conflict center and restore view, iCloud move, `make release` signing machinery); the first sentence is the maintainer's validation, and a distributable signature needs the maintainer's Developer ID certificate.
 
 ## Phase 5: iOS (code complete)
 
@@ -51,3 +52,13 @@ Check per app which iOS integration is possible; a public `mobile` package for g
 NAT traversal with a relay client in the daemon; a self-hostable relay (a `synk-relay` binary as well as the Cloudflare Worker), so no user depends on ours; tested topologies with three or more devices; selective sync; optional encryption of the vault at rest.
 
 **Done when** two devices on different networks sync through a relay the user runs themselves, end to end encrypted, and a three-device test topology passes in CI. Code complete 2026-11-17: the Go relay and its client (decisions 0012/0013 — the secret derives from the peers' keys, rooms include the library), relay fallback dialing, `synk relay` configuration, `bin/synk-relay` from `make build`, the Cloudflare Worker, selective sync (decision 0015), and vault encryption at rest (decision 0016). The three-device relay topology passes in CI; the two-network run is the maintainer's validation.
+
+## Later: Discover Nearby Devices (optional, off by default)
+
+A list of the user's other devices on the same network, so that pairing two Macs takes no link to copy. An earlier version never worked and was removed (decision 0032).
+
+- It's a setting that starts off. While it's off, zSynk neither announces the device nor looks for others.
+- While it's on, a device announces itself only while its pairing screen is open, and the announcement carries no device name, device ID, key, or anything else that would let a network recognize the device later.
+- Finding a device proves nothing about whose it is. Both devices show the same digits, and the user confirms on each that they match before either saves the other.
+
+**Done when** a test shows that nothing is announced or searched for with the setting off, tests with a device in the middle show that it can't pair unless the user confirms digits that differ, [docs/PROTOCOL.md](docs/PROTOCOL.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) cover the announcement and the comparison, and two real Macs pair this way.

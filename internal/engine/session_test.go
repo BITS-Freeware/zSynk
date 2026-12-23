@@ -778,7 +778,7 @@ func TestOfferPairsOneDevice(t *testing.T) {
 }
 
 func TestPairingRejections(t *testing.T) {
-	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+	a, b, other := openNode(t, "Mac"), openNode(t, "iPhone"), openNode(t, "iPad")
 	addrA := listen(t, a)
 	sess := offer(t, a)
 	guess, err := pairing.NewSession()
@@ -791,7 +791,7 @@ func TestPairingRejections(t *testing.T) {
 		"a wrong token":     {sess.Code, guess.Token, a.Fingerprint(), ErrPairingRejected},
 		"a malformed token": {sess.Code, "not-a-token", a.Fingerprint(), ErrPairingRejected},
 		// The offering device may still answer at another address.
-		"another fingerprint":     {sess.Code, sess.Token, b.Fingerprint(), ErrOtherDevice},
+		"another fingerprint":     {sess.Code, sess.Token, other.Fingerprint(), ErrOtherDevice},
 		"a malformed fingerprint": {sess.Code, sess.Token, "abc123", ErrPairingRejected},
 	} {
 		if err := b.JoinPeer(addrA, try.code, try.token, try.fingerprint); !errors.Is(err, try.want) {
@@ -805,6 +805,24 @@ func TestPairingRejections(t *testing.T) {
 	// are read as people type them.
 	fp := strings.ToUpper(a.Fingerprint())
 	joinOffer(t, b, addrA, &pairing.Session{Code: strings.ToLower(sess.Code), Token: sess.Token}, fp[:8]+":"+fp[8:])
+}
+
+// A device's own link, pasted back into it, would otherwise pair it with
+// itself and use up the offer.
+func TestADeviceNeverPairsWithItself(t *testing.T) {
+	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+	addrA := listen(t, a)
+	sess := offer(t, a)
+	if err := a.JoinPeer(addrA, sess.Code, sess.Token, a.Fingerprint()); !errors.Is(err, ErrPairingRejected) {
+		t.Errorf("its own link: %v; want %v", err, ErrPairingRejected)
+	}
+	if err := a.JoinPeer(addrA, sess.Code, sess.Token, ""); !errors.Is(err, ErrOtherDevice) {
+		t.Errorf("its own code and token: %v; want %v", err, ErrOtherDevice)
+	}
+	if peers := a.Status().Peers; len(peers) != 0 {
+		t.Fatalf("paired with itself: %v", peers)
+	}
+	joinOffer(t, b, addrA, sess, a.Fingerprint())
 }
 
 func TestOfferExpires(t *testing.T) {
