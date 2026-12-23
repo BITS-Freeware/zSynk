@@ -1,8 +1,8 @@
-# Synk
+# zSynk
 
 **Keep writing, not wiring.**
 
-Synk is a document sync system for people who want Obsidian, Ulysses, iA Writer, Keynote, Pages, and Numbers on every Mac and iOS device they own — without iCloud, without rsync recipes, and without a computer-science hobby.
+zSynk is a document sync system for people who want Obsidian, Ulysses, iA Writer, Keynote, Pages, and Numbers on every Mac and iOS device they own — without iCloud, without rsync recipes, and without a computer-science hobby.
 
 Install. Name this device. Click the apps to keep in sync. Scan the other device. That is the whole configuration.
 
@@ -10,7 +10,7 @@ Install. Name this device. Click the apps to keep in sync. Scan the other device
 
 Apple’s sync is proprietary, opaque, and hostile to the documents it claims to protect. iWork files are packages; iCloud placeholders look like files; a “delete on one machine” can evaporate a vault before anyone notices. Technical users survive with Syncthing. Everyone else lives with drift, duplicates, and dread.
 
-Synk is the product in the middle: Syncthing-grade caution, none of the control panel.
+zSynk is the product in the middle: Syncthing-grade caution, none of the control panel.
 
 ## What it does
 
@@ -18,7 +18,7 @@ Synk is the product in the middle: Syncthing-grade caution, none of the control 
 - **Package-safe.** `.pages`, `.key`, `.numbers`, `.textbundle`, `.scriv` are copied as one unit. Interior files are never applied independently.
 - **Paranoid.** Version vectors, not clocks. Every overwrite is snapshotted. Concurrent edits keep **both** versions. Concurrent deletes lose to edits. iCloud placeholders are never treated as deletes. Bytes that do not match their hash go to quarantine.
 - **Paired, not public.** Devices trust each other only after a code/QR exchange. There is no required account.
-- **Honest about iOS.** The companion app syncs while it is open (and during the background time iOS actually grants). On the phone a library is read-only for now: open it from Files → Synk to read it, but edits made on the phone don't sync back ([decision 0011](docs/decisions/0011-file-provider-is-a-read-only-view.md)). A Mac on the same pair is the usual always-on peer.
+- **Honest about iOS.** The companion app syncs while it is open (and during the background time iOS actually grants). On the phone a library is read-only for now: open it from Files → zSynk to read it, but edits made on the phone don't sync back ([decision 0011](docs/decisions/0011-file-provider-is-a-read-only-view.md)). A Mac on the same pair is the usual always-on peer.
 
 ## License note (Syncthing)
 
@@ -28,7 +28,7 @@ The engine in this repository is original (Apache-2.0) because iWork packages, i
 
 ## Status
 
-Synk is pre-release. The engine passes its test suite, including reproductions of every critical finding in the [October 2026 assessment](docs/ASSESSMENT.md), but it hasn't been tested on real hardware with real libraries yet. Don't point it at documents you can't afford to lose, and keep your own backups.
+zSynk is pre-release. The engine passes its test suite, including reproductions of every critical finding in the [October 2026 assessment](docs/ASSESSMENT.md), but it hasn't been tested on real hardware with real libraries yet. Don't point it at documents you can't afford to lose, and keep your own backups.
 
 | Piece | State |
 | --- | --- |
@@ -48,6 +48,8 @@ Synk is pre-release. The engine passes its test suite, including reproductions o
 What comes next is in [ROADMAP.md](ROADMAP.md), and where the work stands is in [STATUS.md](STATUS.md).
 
 ## Quick start (engine)
+
+The command-line tool is `synk`.
 
 ```bash
 git clone https://github.com/BITS-Freeware/zSynk
@@ -105,7 +107,7 @@ directory. See [decision 0015](docs/decisions/0015-selective-sync-is-per-device-
 
 ## History and mass deletes
 
-Before a sync replaces or deletes a file, Synk keeps a copy in the vault:
+Before a sync replaces or deletes a file, zSynk keeps a copy in the vault:
 `synk versions` lists them and `synk restore` puts one back. How much
 history to keep is yours to choose. By default the vault keeps 20 versions
 of each file, for 30 days, in 10 GiB; in each limit, 0 is no limit. No

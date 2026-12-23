@@ -111,7 +111,7 @@ func ParseURI(s string) (Link, error) {
 	}
 	q := u.Query()
 	if v := q.Get("v"); v != "2" {
-		return Link{}, fmt.Errorf("pairing: this Synk can't read version %q pairing links", v)
+		return Link{}, fmt.Errorf("pairing: this zSynk can't read version %q pairing links", v)
 	}
 	l := Link{Code: q.Get("code"), Token: q.Get("token"), Fingerprint: q.Get("fp"), Addrs: q["addr"]}
 	if l.Code == "" || l.Token == "" || l.Fingerprint == "" {

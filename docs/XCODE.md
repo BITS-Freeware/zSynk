@@ -20,7 +20,7 @@ Layout:
 - `apps/shared/SynkClient.swift` — the API client every app uses: token-authenticated, typed, with the event-stream parser and the `synk://pair` link parser.
 - `apps/tests/` — the integration tests above.
 
-The app bundle carries the engine at `Contents/MacOS/synk-daemon` (copied from `bin/synk` by a build phase). It is deliberately **not** named `synk`: on the case-insensitive default volume that name overwrites the app binary itself.
+The build makes `zSynk.app`; the Xcode target, scheme, and Swift module keep the name `Synk`. The app bundle carries the engine at `Contents/MacOS/synk-daemon` (copied from `bin/synk` by a build phase), a name that can't collide with the app binary, even on the case-insensitive default volume.
 
 The app talks to `http://127.0.0.1:7421` with the bearer token in the data folder (`~/Library/Application Support/Synk/api-token`). If no daemon is running, the app starts the one it carries with `SYNK_DIR` there; a daemon started by hand is reused.
 
@@ -45,14 +45,15 @@ and syncs while the app is open.
 Libraries live in the app's Documents folder, one per app preset, and
 the Info.plist (`apps/ios/Synk/Info.plist`) carries
 `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace`, which
-is what makes Documents appear as Files → On My iPhone → Synk
+is what makes Documents appear as Files → On My iPhone → zSynk
 (decision 0010). The Info.plist is an explicit file rather than
 `INFOPLIST_KEY_` build settings, because Xcode silently drops
 generated-plist keys it does not know — `UIFileSharingEnabled` was lost
 exactly that way once.
 
-A File Provider extension target (`apps/ios/Synk/FileProvider/`) is the
-planned next step in Phase 5.
+The File Provider extension target, `SynkFileProvider`
+(`apps/ios-fileprovider/`), shows the libraries in the app group
+container as a read-only zSynk location in Files (decision 0011).
 
 ### gomobile
 
@@ -75,9 +76,9 @@ The target builds a Release configuration, signs the bundled engine, re-signs th
 The Developer ID Application certificate is personal to the maintainer's Apple Developer account and is never committed; nothing here needs it to build, test, or verify. For a download others can double-click, the signed app also has to be notarized — a maintainer step, since it needs Apple account credentials:
 
 ```bash
-ditto -c -k --sequesterRsrc --keepParent Synk.app Synk.zip
-xcrun notarytool submit Synk.zip --wait          # Apple account credentials
-xcrun stapler staple Synk.app
+ditto -c -k --sequesterRsrc --keepParent zSynk.app zSynk.zip
+xcrun notarytool submit zSynk.zip --wait         # Apple account credentials
+xcrun stapler staple zSynk.app
 ```
 
 An unnotarized Developer ID app opens with a right-click → Open on first launch; notarization removes that step.

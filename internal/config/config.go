@@ -117,7 +117,7 @@ func Load(dataDir string) (*File, error) {
 	if f.Version > CurrentVersion {
 		// It may hold something this version would read wrongly, such as
 		// a share list it would widen.
-		return nil, fmt.Errorf("config: %s is version %d, written by a later Synk; this one reads up to version %d", Path(dataDir), f.Version, CurrentVersion)
+		return nil, fmt.Errorf("config: %s is version %d, written by a later zSynk; this one reads up to version %d", Path(dataDir), f.Version, CurrentVersion)
 	}
 	if f.Version < 2 {
 		// Version 1 read an empty share list as every paired device.

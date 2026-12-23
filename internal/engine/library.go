@@ -20,7 +20,7 @@ import (
 
 var (
 	// ErrLibraryPath means Synk won't sync a folder at all.
-	ErrLibraryPath = errors.New("engine: Synk won't sync this folder")
+	ErrLibraryPath = errors.New("engine: zSynk won't sync this folder")
 	// ErrLibraryMissing means a library's folder isn't the one its index
 	// describes, usually because a drive isn't mounted or the folder moved.
 	ErrLibraryMissing = errors.New("engine: library folder is missing")
@@ -233,7 +233,7 @@ func (n *Node) checkLibraryPath(l config.Library) error {
 		}
 	}
 	if data := safepath.Resolve(n.DataDir); safepath.Within(p, data) || safepath.Within(data, p) {
-		return refuse("overlaps Synk's data folder %s", n.DataDir)
+		return refuse("overlaps zSynk's data folder %s", n.DataDir)
 	}
 	for _, other := range n.Config.Libraries {
 		if other.ID == l.ID {

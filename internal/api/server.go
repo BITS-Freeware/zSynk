@@ -808,7 +808,7 @@ func guard(token string, next http.Handler) http.Handler {
 		}
 		if r.URL.Path != "/v1/health" && !authorized(r, token) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="synk"`)
-			writeError(w, http.StatusUnauthorized, "missing or wrong API token; it's in "+TokenFile+" in Synk's data folder")
+			writeError(w, http.StatusUnauthorized, "missing or wrong API token; it's in "+TokenFile+" in zSynk's data folder")
 			return
 		}
 		if r.Method == http.MethodPost {

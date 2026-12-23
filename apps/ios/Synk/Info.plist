@@ -10,7 +10,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Synk</string>
+	<string>zSynk</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -28,9 +28,9 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Synk uses the camera to read the pairing QR code your Mac shows.</string>
+	<string>zSynk uses the camera to read the pairing QR code your Mac shows.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Synk syncs your documents directly with your Mac over your local network.</string>
+	<string>zSynk syncs your documents directly with your Mac over your local network.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

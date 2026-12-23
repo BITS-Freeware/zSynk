@@ -13,7 +13,7 @@ struct SynkApp: App {
         }
         .windowStyle(.hiddenTitleBar)
 
-        MenuBarExtra("Synk", systemImage: "arrow.triangle.2.circlepath") {
+        MenuBarExtra("zSynk", systemImage: "arrow.triangle.2.circlepath") {
             MenuStatus()
                 .environmentObject(model)
         }
@@ -138,7 +138,7 @@ final class SynkModel: NSObject, ObservableObject {
     func join(link: String) async {
         guard let client else { return }
         guard let parsed = PairLink(link: link) else {
-            error = "That isn't a Synk pairing code."
+            error = "That isn't a zSynk pairing code."
             return
         }
         do {
@@ -277,7 +277,7 @@ extension SynkModel: NetServiceBrowserDelegate {
               let address = addresses.first?.description else { return }
         // Use service name as device ID for now (TXT record handling is a follow-up)
         let deviceID = service.name.components(separatedBy: " ").first ?? "unknown"
-        let name = service.name.hasPrefix("Synk") ? "Synk" : service.name
+        let name = service.name.hasPrefix("Synk") ? "zSynk" : service.name
         let discovered = DiscoveredDevice(id: service.name, name: name, deviceID: deviceID, address: address)
         Task { @MainActor in
             bonjourDiscoveryHandler?([discovered])

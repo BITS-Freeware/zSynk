@@ -24,7 +24,7 @@ struct RootView: View {
                             ))
                         }
                     }
-                    .navigationTitle("Synk")
+                    .navigationTitle("zSynk")
                     .listStyle(.sidebar)
                 } detail: {
                     StatusPane()
@@ -157,7 +157,7 @@ struct MenuStatus: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Synk").font(.headline)
+            Text("zSynk").font(.headline)
             if let s = model.status {
                 Text(s.libraries.isEmpty ? "Pick apps to sync"
                     : "\(s.libraries.count) libraries · \(s.peers.count) devices")

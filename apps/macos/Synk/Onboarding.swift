@@ -24,7 +24,7 @@ struct OnboardingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationTitle("Welcome to Synk")
+        .navigationTitle("Welcome to zSynk")
         .toolbar {
             if step > 0 && step < 2 {
                 Button("Back") { step -= 1 }
@@ -72,7 +72,7 @@ struct OnboardingView: View {
         VStack(spacing: 16) {
             Text("What should we keep in sync?")
                 .font(.title)
-            Text("Pick the apps you actually write in. Synk will watch their data folders.")
+            Text("Pick the apps you actually write in. zSynk will watch their data folders.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 500)
@@ -113,7 +113,7 @@ struct OnboardingView: View {
         VStack(spacing: 16) {
             Text("Add another device")
                 .font(.title)
-            Text("On the other device, open Synk and scan this code — or pick a device on your network.")
+            Text("On the other device, open zSynk and scan this code — or pick a device on your network.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 500)

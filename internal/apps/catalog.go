@@ -63,8 +63,8 @@ func Catalog() []Preset {
 				"~/Obsidian",
 			},
 			Hint:    "Pick a vault folder. A vault in iCloud Drive is refused: move it to a local folder first, then pick that. iCloud placeholders are never treated as deletes.",
-			IOSHint: "On iPhone and iPad, read the vault in Files → Synk → Obsidian. The phone is read-only for now: edits made there don't sync back.",
-			Warning: "Do not leave the vault in iCloud Drive while Synk is syncing it.",
+			IOSHint: "On iPhone and iPad, read the vault in Files → zSynk → Obsidian. The phone is read-only for now: edits made there don't sync back.",
+			Warning: "Do not leave the vault in iCloud Drive while zSynk is syncing it.",
 		},
 		{
 			ID:          "ia-writer",
@@ -81,7 +81,7 @@ func Catalog() []Preset {
 			},
 			Ignore:  []string{"index.db", "*.icloud"},
 			Hint:    "Local iA Writer libraries sync in place. If you still use iCloud, move the library to On My Mac first.",
-			IOSHint: "On iPhone and iPad, read the files in Files → Synk → iA Writer. The phone is read-only for now: edits made there don't sync back.",
+			IOSHint: "On iPhone and iPad, read the files in Files → zSynk → iA Writer. The phone is read-only for now: edits made there don't sync back.",
 		},
 		{
 			ID:          "ulysses-local",
@@ -95,8 +95,8 @@ func Catalog() []Preset {
 				"~/Library/Group Containers/X5AZV975AG.com.soulmen.shared/Ulysses/Documents/Library",
 			},
 			Hint:    "Only the local (On My Mac) library is supported. Ulysses External Folders are even better — add them as a custom folder.",
-			Warning: "Quit Ulysses before the first sync. Sheet filenames are hashes; Synk still copies them intact.",
-			IOSHint: "On iPhone and iPad, the synced files are in Files → Synk. The phone is read-only for now: edits made there don't sync back.",
+			Warning: "Quit Ulysses before the first sync. Sheet filenames are hashes; zSynk still copies them intact.",
+			IOSHint: "On iPhone and iPad, the synced files are in Files → zSynk. The phone is read-only for now: edits made there don't sync back.",
 		},
 		{
 			ID:          "pages",
@@ -110,8 +110,8 @@ func Catalog() []Preset {
 				"~/Documents/Synk/Pages",
 				"~/Documents/Pages",
 			},
-			Hint:    "Save or move documents into Synk’s Pages folder. Packages are copied as one unit so they never tear.",
-			IOSHint: "On iPhone and iPad, open the documents from Files → Synk → Pages. The phone is read-only for now: edits made there don't sync back.",
+			Hint:    "Save or move documents into zSynk’s Pages folder. Packages are copied as one unit so they never tear.",
+			IOSHint: "On iPhone and iPad, open the documents from Files → zSynk → Pages. The phone is read-only for now: edits made there don't sync back.",
 			Warning: "Avoid syncing the iCloud Pages container. Apple’s package format corrupts if files inside are updated independently.",
 		},
 		{
@@ -126,9 +126,9 @@ func Catalog() []Preset {
 				"~/Documents/Synk/Keynote",
 				"~/Documents/Keynote",
 			},
-			Hint:    "Keep presentations in Synk’s Keynote folder. Large media is content-addressed and only sent once.",
-			IOSHint: "On iPhone and iPad, open the presentations from Files → Synk → Keynote. The phone is read-only for now: edits made there don't sync back.",
-			Warning: "Close the presentation before expecting a sync; Synk waits until the package is idle.",
+			Hint:    "Keep presentations in zSynk’s Keynote folder. Large media is content-addressed and only sent once.",
+			IOSHint: "On iPhone and iPad, open the presentations from Files → zSynk → Keynote. The phone is read-only for now: edits made there don't sync back.",
+			Warning: "Close the presentation before expecting a sync; zSynk waits until the package is idle.",
 		},
 		{
 			ID:          "numbers",
@@ -142,8 +142,8 @@ func Catalog() []Preset {
 				"~/Documents/Synk/Numbers",
 				"~/Documents/Numbers",
 			},
-			Hint:    "Keep spreadsheets in Synk’s Numbers folder.",
-			IOSHint: "On iPhone and iPad, open the spreadsheets from Files → Synk → Numbers. The phone is read-only for now: edits made there don't sync back.",
+			Hint:    "Keep spreadsheets in zSynk’s Numbers folder.",
+			IOSHint: "On iPhone and iPad, open the spreadsheets from Files → zSynk → Numbers. The phone is read-only for now: edits made there don't sync back.",
 		},
 		{
 			ID:        "logseq",
@@ -185,7 +185,7 @@ func Catalog() []Preset {
 			Safety:      SafetyManaged,
 			PackageExts: []string{".scriv"},
 			Discover:    []string{"~/Documents/Synk/Scrivener", "~/Documents/Scrivener"},
-			Hint:        "Projects are packages. Synk copies them atomically.",
+			Hint:        "Projects are packages. zSynk copies them atomically.",
 			Warning:     "Close the project in Scrivener before the first sync.",
 		},
 		{
@@ -206,7 +206,7 @@ func Catalog() []Preset {
 			Platforms: []Platform{Mac},
 			Safety:    SafetyExternal,
 			Discover:  []string{"~/Documents"},
-			Hint:      "Any folder. Synk will not sync your entire home directory — pick a project or Documents subfolder.",
+			Hint:      "Any folder. zSynk will not sync your entire home directory — pick a project or Documents subfolder.",
 		},
 		{
 			ID:        "custom",
@@ -283,7 +283,7 @@ func DefaultPath(presetID string) (string, error) {
 	case len(f.Paths) > 0:
 		return f.Paths[0], nil
 	case len(f.CloudPaths) > 0:
-		return "", fmt.Errorf("%w: %s is in iCloud Drive or a cloud storage folder, which Synk won't sync in place; move it to a local folder and pick that", ErrNoFolder, f.CloudPaths[0])
+		return "", fmt.Errorf("%w: %s is in iCloud Drive or a cloud storage folder, which zSynk won't sync in place; move it to a local folder and pick that", ErrNoFolder, f.CloudPaths[0])
 	default:
 		return "", fmt.Errorf("%w: no %s folder found; pick one", ErrNoFolder, p.Name)
 	}

@@ -26,7 +26,7 @@ enum FileProviderModel {
     /// The domain the app registers. Files shows its display name as the
     /// location's name.
     static func fileProviderDomain() -> NSFileProviderDomain {
-        NSFileProviderDomain(identifier: domain, displayName: "Synk")
+        NSFileProviderDomain(identifier: domain, displayName: "zSynk")
     }
 
     /// Asks the system to pull changes from the extension's working-set
@@ -208,14 +208,14 @@ enum FileProviderModel {
         )
     }
 
-    /// The domain's root item: the "Synk" folder that holds the
+    /// The domain's root item: the "zSynk" folder that holds the
     /// libraries. Its parent is the system's root container.
     static func rootItem(root: URL) -> Item {
         let modified = (try? root.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             ?? Date(timeIntervalSince1970: 0)
         return Item(id: rootID,
                     parent: NSFileProviderItemIdentifier.rootContainer.rawValue,
-                    name: "Synk",
+                    name: "zSynk",
                     isDirectory: true,
                     path: root.path,
                     size: 0,
@@ -359,13 +359,13 @@ enum FileProviderModel {
     /// change a library from Files.
     private enum Messages {
         static let readOnly =
-            "Synk libraries are managed by the Synk app and can't be changed from Files."
+            "zSynk libraries are managed by the zSynk app and can't be changed from Files."
         static let deletionRejected =
-            "Synk libraries are managed by the Synk app and can't be removed from Files."
+            "zSynk libraries are managed by the zSynk app and can't be removed from Files."
         static let handover =
-            "Synk couldn't prepare this file for Files. Try again in a moment."
+            "zSynk couldn't prepare this file for Files. Try again in a moment."
         static let notRegistered =
-            "Synk's location in Files isn't set up yet. Open the Synk app to set it up."
+            "zSynk's location in Files isn't set up yet. Open the zSynk app to set it up."
     }
 
     /// The File Provider error codes (NSFileProviderErrorDomain). The
@@ -380,7 +380,7 @@ enum FileProviderModel {
 
     static func notFoundError(_ id: NSFileProviderItemIdentifier) -> NSError {
         NSError(domain: NSFileProviderErrorDomain, code: FPErrorCode.noSuchItem,
-                userInfo: [NSLocalizedDescriptionKey: "The item no longer exists in Synk."])
+                userInfo: [NSLocalizedDescriptionKey: "The item no longer exists in zSynk."])
     }
 
     /// The domain is a read-only view of the engine's libraries, so the
