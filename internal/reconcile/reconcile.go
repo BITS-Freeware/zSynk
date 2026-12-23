@@ -1,9 +1,11 @@
 package reconcile
 
 import (
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
@@ -34,6 +36,12 @@ type Entry struct {
 	// Incomplete means this device could not confirm the path (iCloud
 	// placeholder, permission error). It must never be treated as a delete.
 	Incomplete bool `json:"incomplete,omitempty"`
+	// Ignored means the library ignored this path here when it was last
+	// scanned, so its being missing since says nothing: a person may ignore
+	// a folder to take it off this device. It's set only along with
+	// Incomplete, and until a scan finds the path again. Once the path
+	// isn't ignored any more, a peer's copy comes back (decision 0015).
+	Ignored bool `json:"ignored,omitempty"`
 	// Parts are interior blob hashes for packages. Regular files leave this empty.
 	Parts []string `json:"parts,omitempty"`
 	Meta
@@ -83,6 +91,9 @@ type Op struct {
 	ConflictParts []string
 	Meta          Meta
 	ConflictMeta  Meta
+	// ConflictVector is the version the conflict copy gets at ConflictPath.
+	// It's the copy's own, not the original path's (see CopyVector).
+	ConflictVector vector.Vector
 }
 
 func (k OpKind) String() string {
@@ -157,13 +168,100 @@ func Reconcile(local, remote *Index) []Op {
 			continue
 		}
 		if hasL && l.Incomplete {
+			if l.Ignored && !r.Deleted {
+				// Ignored until now and not on this device: not a delete,
+				// so the peer's version comes back.
+				ops = append(ops, set(r, vector.Merge(l.Vector, r.Vector)))
+			}
 			continue
 		}
 		if op, ok := reconcilePair(l, hasL, r); ok {
 			ops = append(ops, op)
 		}
 	}
-	return ops
+	return placeCopies(ops, local, remote)
+}
+
+// placeCopies settles where the losing version of each conflict in ops is
+// kept, and as which version. A conflict name comes from the content, so
+// the same one comes up again when the same content loses again, and by
+// then a person may have edited the copy there, deleted it, or renamed it
+// back over the original, here or on the peer. An edited copy keeps its
+// name, and the losing version takes a longer one. Otherwise the copy
+// takes the name, in a version newer than any delete of it, and replaces
+// the op on that path: a delete made before this conflict must not remove
+// what is now the losing version's only copy.
+//
+// Both devices see the same two indexes, so they place the copy alike.
+func placeCopies(ops []Op, local, remote *Index) []Op {
+	at := make(map[string]int, len(ops))
+	conflicts := false
+	for i, op := range ops {
+		at[op.Path] = i
+		conflicts = conflicts || op.Kind == OpConflict
+	}
+	if !conflicts {
+		return ops
+	}
+	drop := map[int]bool{}
+	for i := range ops {
+		op := &ops[i]
+		if op.Kind != OpConflict {
+			continue
+		}
+		placed := false
+		for _, name := range ConflictPaths(op.Path, op.ConflictHash) {
+			j, changes := at[name]
+			if changes && ops[j].Kind == OpConflict {
+				continue
+			}
+			l, r := local.Entries[name], remote.Entries[name]
+			hash, kind, live := l.Hash, l.Kind, l.Path != "" && !l.Deleted && !l.Incomplete
+			if changes {
+				switch ops[j].Kind {
+				case OpSet:
+					hash, kind, live = ops[j].Hash, ops[j].KindFile, true
+				case OpDelete:
+					live = false
+				}
+			}
+			if live && (hash != op.ConflictHash || kind != op.ConflictKind) {
+				continue
+			}
+			op.ConflictPath = name
+			op.ConflictVector = vector.Merge(l.Vector, r.Vector)
+			if !live || len(op.ConflictVector) == 0 {
+				op.ConflictVector = CopyVector(op.ConflictVector, op.ConflictHash)
+			}
+			if changes {
+				drop[j] = true
+			}
+			placed = true
+			break
+		}
+		if !placed {
+			// Every name holds something else. Both versions stay where
+			// they are, rather than one losing its only copy.
+			drop[i] = true
+		}
+	}
+	out := ops[:0]
+	for i, op := range ops {
+		if !drop[i] {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
+// CopyVector is the version of a conflict copy of the content hash, made
+// at a path whose versions so far are v. A copy is a file of its own, so
+// its versions count under a key of its own rather than carry the original
+// path's: those would seem to supersede an edit someone made to the copy.
+// The key comes from the content, so every device that makes the copy
+// makes the same version, and a delete recorded in v is older than it.
+func CopyVector(v vector.Vector, hash string) vector.Vector {
+	return v.Bump("conflict-" + hash[:min(len(hash), 16)])
 }
 
 func reconcilePair(l Entry, hasL bool, r Entry) (Op, bool) {
@@ -281,15 +379,39 @@ func wins(a, b Entry) bool {
 	return a.Exec && !b.Exec
 }
 
-// ConflictPath is deterministic across peers: original path + losing content hash.
+// ConflictPath is where the version of orig whose content is loserHash is
+// kept when it loses a conflict: the original path and the start of the
+// hash, so every peer uses the same name.
 func ConflictPath(orig, loserHash string) string {
-	ext := filepath.Ext(orig)
-	base := strings.TrimSuffix(orig, ext)
-	short := loserHash
-	if len(short) > 8 {
-		short = short[:8]
+	return conflictPath(orig, loserHash, 8)
+}
+
+// ConflictPaths lists the names a conflict copy may take, in order: each
+// after the first is for when the one before holds something else.
+func ConflictPaths(orig, loserHash string) []string {
+	return []string{conflictPath(orig, loserHash, 8), conflictPath(orig, loserHash, 16), conflictPath(orig, loserHash, 64)}
+}
+
+// maxName is the longest file name, in bytes, that every common file
+// system takes.
+const maxName = 255
+
+func conflictPath(orig, loserHash string, digits int) string {
+	dir, name := path.Split(orig)
+	ext := path.Ext(name)
+	mark := ".synk-conflict-" + loserHash[:min(len(loserHash), digits)]
+	if len(mark)+len(ext) > maxName {
+		ext = ""
 	}
-	return base + ".synk-conflict-" + short + ext
+	stem := strings.TrimSuffix(name, ext)
+	if room := maxName - len(mark) - len(ext); len(stem) > room {
+		// Cut between characters, never inside one.
+		for room > 0 && !utf8.RuneStart(stem[room]) {
+			room--
+		}
+		stem = stem[:room]
+	}
+	return dir + stem + mark + ext
 }
 
 func IsConflictName(rel string) bool {

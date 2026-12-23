@@ -188,9 +188,10 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `kind` | `file`, `package`, or `dir` (a folder) |
 | `hash` | The SHA-256 of a file's content, or of a package's manifest. A folder has none |
 | `size` | A file's size in bytes, or the sum of a package's parts. A folder's is 0 |
-| `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone |
+| `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone, and a conflict copy counts under `conflict-` and the first 16 digits of its hash ([decision 0031](decisions/0031-conflict-copies-are-files-of-their-own.md)) |
 | `deleted` | The path was deleted. The entry is a tombstone |
 | `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, on another volume mounted in the library, or ignored here. Its content fields mean nothing |
+| `ignored` | Set with `incomplete` when the sending device ignores the path. It's that device's own note, and other devices leave it out of account |
 | `parts` | For a package, the hashes of its files, in manifest order |
 | `exec` | The file is executable, judged by the owner's bit as Git does. Packages never are |
 | `mtime` | The version's modification time on the device that made it, in Unix nanoseconds; 0 if unknown |
@@ -210,6 +211,8 @@ A device never counts under a replica key that may already have been used. It st
 - Changing a file's content or executable bit makes a new version. Changing only its time doesn't, so a touch doesn't sync.
 - On a volume that folds case, a peer's rename of a file to another case of its name is followed as a rename when the peer had seen the version here, so it never makes a conflict copy ([decision 0028](decisions/0028-a-folding-volume-follows-changes-of-case.md)).
 - When two versions are concurrent and their content differs, both devices keep both. The winner stays at the path, and the other version goes to `<name>.synk-conflict-<first 8 hex digits of its hash><extension>`. The winner is the version modified later, then the one made by the device whose ID sorts last, then the smaller hash. The time only picks the winner; it never decides which version is newer.
+- A conflict copy is a file of its own, with a version of its own. If its name holds other content, such as a copy someone edited, it goes to the name with 16 digits of the hash, or with all 64. A name is cut to fit in 255 bytes. A copy made where an earlier one was deleted is newer than that delete ([decision 0031](decisions/0031-conflict-copies-are-files-of-their-own.md)).
+- A path that a device ignored and then stops ignoring, and doesn't have, isn't a delete: the device takes the peer's version again ([decision 0015](decisions/0015-selective-sync-is-per-device-ignore-patterns.md)).
 - When two concurrent versions differ only in the executable bit, the winner's bit is kept, and no copy is made.
 - An edit concurrent with a delete stays.
 - A device removes a folder only when it's empty, but for `.DS_Store`, `Thumbs.db`, and `._` files, which the global ignore patterns keep out of every library and which go with the folder. A folder that holds anything else stays, and the delete waits for the next sync: once the files in it are deleted, it goes. A file a device added to a folder a peer deleted brings the folder back on that peer.

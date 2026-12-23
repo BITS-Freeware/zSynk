@@ -87,6 +87,7 @@ func (n *Node) RestoreVersion(id, rel, version string) (vault.Version, error) {
 		// The vault keeps content only. A restored file stays executable,
 		// or not, as it is now or was when it was deleted.
 		op.Meta.Exec = e.Exec
+		op.Vector = e.Vector
 	}
 	deferred, err := env.Apply([]reconcile.Op{op}, scratch)
 	if err != nil {

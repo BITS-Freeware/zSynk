@@ -355,6 +355,14 @@ func (e *Env) applyOne(op reconcile.Op, idx *reconcile.Index) error {
 			return ErrFileOnPath
 		}
 	}
+	if op.Kind == reconcile.OpSet || op.Kind == reconcile.OpDelete {
+		// An op replaces or deletes the version it was made for. If an op
+		// before it in the batch gave the path another version, such as a
+		// conflict copy, this one doesn't cover it.
+		if cur, live := liveEntry(idx, op.Path); live && !vector.Equal(op.Vector, cur.Vector) && !vector.Dominates(op.Vector, cur.Vector) {
+			return ErrChangedSinceScan
+		}
+	}
 	switch op.Kind {
 	case reconcile.OpMergeVector:
 		if ent, ok := idx.Entries[op.Path]; ok {
@@ -376,7 +384,7 @@ func (e *Env) applyOne(op reconcile.Op, idx *reconcile.Index) error {
 		}
 		// The losing version gets its conflict copy before the winner can
 		// replace it at the original path.
-		lose := reconcile.Op{Kind: reconcile.OpSet, Path: op.ConflictPath, KindFile: kind, Hash: op.ConflictHash, Size: op.ConflictSize, Vector: op.Vector}
+		lose := reconcile.Op{Kind: reconcile.OpSet, Path: op.ConflictPath, KindFile: kind, Hash: op.ConflictHash, Size: op.ConflictSize, Vector: op.ConflictVector}
 		if err := e.applySet(lose.Path, target{kind, op.ConflictHash, op.ConflictSize, op.ConflictMeta}, lose, idx); err != nil {
 			return err
 		}
@@ -405,7 +413,7 @@ func (e *Env) applySetOrCollision(rel string, want target, op reconcile.Op, idx 
 	if _, live := liveEntry(idx, rel); !live && want.kind != reconcile.KindDir {
 		if st, exists, err := e.lstat(rel); err == nil && exists {
 			if claim := e.claimedBy(rel, st, idx); claim != "" {
-				return e.applyConflictCopy(rel, want, op, idx, "whose name is taken by another file on this device")
+				return e.applyConflictCopy(rel, want, false, idx, "whose name is taken by another file on this device")
 			}
 		}
 	}
@@ -436,15 +444,47 @@ func (e *Env) claimedBy(rel string, st fs.FileInfo, idx *reconcile.Index) string
 	return ""
 }
 
-// applyConflictCopy stores want at the conflict name for rel, leaving what
+// applyConflictCopy stores want at a conflict name for rel, leaving what
 // rel would have replaced in place; why says what that is. It is journaled
-// like a set, and a repeat of the same op finds the copy already there and
-// does nothing.
-func (e *Env) applyConflictCopy(rel string, want target, op reconcile.Op, idx *reconcile.Index, why string) error {
-	dst := reconcile.ConflictPath(rel, want.hash)
-	if ent, ok := liveEntry(idx, dst); ok && ent.Hash == want.hash && ent.Kind == want.kind {
-		return nil
+// like a set. A name that holds other content, such as a copy someone
+// edited, is left alone for the next one.
+//
+// only says that no path will keep want's content otherwise, here or on
+// the peer it came from: then a copy already there gets a new version, so
+// that a delete of it made before now doesn't take it away. Without only,
+// the peer keeps the content at rel, the same op comes again at each sync,
+// and it finds the copy there, or deleted by the user, and does nothing.
+func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconcile.Index, why string) error {
+	dst := ""
+	var there reconcile.Entry
+	for _, name := range reconcile.ConflictPaths(rel, want.hash) {
+		ent, live := liveEntry(idx, name)
+		same := ent.Hash == want.hash && ent.Kind == want.kind
+		if live && !same {
+			continue
+		}
+		if same && !only && (live || ent.Deleted) {
+			return nil
+		}
+		if live {
+			ent.Vector = reconcile.CopyVector(ent.Vector, want.hash)
+			idx.Entries[name] = ent
+			return nil
+		}
+		dst, there = name, ent
+		break
 	}
+	if dst == "" {
+		return fmt.Errorf("apply: every conflict name for %s is taken", rel)
+	}
+	if err := e.checkParents(dst); err != nil {
+		return err
+	}
+	if _, exists, err := e.lstat(dst); err != nil || exists {
+		// New since the scan.
+		return errOr(err, ErrChangedSinceScan)
+	}
+	op := reconcile.Op{Vector: reconcile.CopyVector(there.Vector, want.hash)}
 	tx := newTx()
 	stage := path.Join(e.stageRoot, tx)
 	if err := e.log(tx, journal.StatusStarted, "set", dst, want.hash, "kept beside "+rel+", "+why); err != nil {
@@ -975,7 +1015,7 @@ func (e *Env) replaceFolder(rel string, want target, op reconcile.Op, idx *recon
 		if err := e.rollback(tx, "set", rel, stage, err); !errors.Is(err, ErrFolderNotEmpty) {
 			return err
 		}
-		if err := e.applyConflictCopy(rel, want, op, idx, "a folder that still holds files on this device"); err != nil {
+		if err := e.applyConflictCopy(rel, want, true, idx, "a folder that still holds files on this device"); err != nil {
 			return err
 		}
 		idx.Entries[rel] = reconcile.Entry{Path: rel, Kind: want.kind, Hash: want.hash, Size: want.size, Vector: op.Vector, Parts: op.Parts, Meta: want.meta}

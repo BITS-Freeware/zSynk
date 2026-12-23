@@ -274,7 +274,10 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 				}
 				continue
 			}
+			// The copy is a file of its own, so it doesn't take p's version:
+			// once made here, an edit or a delete of it stands.
 			e.Path = to
+			e.Vector = reconcile.CopyVector(nil, e.Hash)
 			delete(out.Entries, p)
 			out.Entries[to] = e
 		}

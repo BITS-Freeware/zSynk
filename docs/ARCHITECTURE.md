@@ -27,12 +27,12 @@ zSynk is a local-first, paired-device sync system. There is no required cloud ac
 3. **Reconcile** with a peer’s index using version vectors, not clocks.
    - Remote dominates → take remote.
    - Local dominates → keep local.
-   - Concurrent edits → deterministic winner at the original path plus a `.synk-conflict-<hash>` copy so both versions survive on both devices.
+   - Concurrent edits → deterministic winner at the original path plus a `.synk-conflict-<hash>` copy so both versions survive on both devices. The copy is a file of its own and never replaces another ([decision 0031](decisions/0031-conflict-copies-are-files-of-their-own.md)).
    - Concurrent delete vs edit → **the edit wins**.
    - A folder is removed only once it's empty, and wins over a file at its path, since what it holds is named under it.
    - Too many deletes at once, from a scan here or from a peer → held until the user confirms or restores them ([decision 0021](decisions/0021-the-vault-keeps-last-copies-and-holds-incoming-mass-deletes.md)).
 4. **Fetch blobs** by SHA-256. Bytes that do not hash as claimed go to quarantine and are not written.
-5. **Apply** through a journal: start → snapshot old bytes → prepare staging → fsync → rename → commit. A crash during prepare rolls back; a crash after prepare finishes the rename. Each data folder stages in its own folder in the library's `.synk/staging`, and locks the library folder while it works there, so two data folders pointed at one folder never undo each other's work ([decision 0027](decisions/0027-one-data-folder-works-in-a-library-folder-at-a-time.md)). The vault's limits are the user's to set, and no limit removes a file's last copy.
+5. **Apply** through a journal: start → snapshot old bytes → prepare staging → fsync → rename → commit. A crash during prepare rolls back; a crash after prepare finishes the rename. The new content and the file it replaces trade places in one step, and what came out is checked against the snapshot: a save that landed at that moment goes back, and the path waits for the next scan. On a file system that can't exchange two paths, a file is replaced by a plain rename, which such a save doesn't survive. Each data folder stages in its own folder in the library's `.synk/staging`, and locks the library folder while it works there, so two data folders pointed at one folder never undo each other's work ([decision 0027](decisions/0027-one-data-folder-works-in-a-library-folder-at-a-time.md)). The vault's limits are the user's to set, and no limit removes a file's last copy.
 
 ## Packages
 

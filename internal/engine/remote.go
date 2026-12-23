@@ -66,6 +66,7 @@ func checkRemoteEntry(key string, e *reconcile.Entry) error {
 	if err := checkVector(e.Vector); err != nil {
 		return err
 	}
+	e.Ignored = false // what a peer ignores says nothing about this device
 	if len(e.By) > maxDeviceIDLen {
 		return fmt.Errorf("invalid device ID")
 	}

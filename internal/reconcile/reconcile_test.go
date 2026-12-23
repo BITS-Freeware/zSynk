@@ -1,7 +1,10 @@
 package reconcile
 
 import (
+	"path"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
@@ -267,5 +270,97 @@ func TestTheSameFolderOnTwoDevicesMerges(t *testing.T) {
 	ops := Reconcile(idx("A", a), idx("B", b))
 	if len(ops) != 1 || ops[0].Kind != OpMergeVector || !vector.Equal(ops[0].Vector, vector.Vector{"A": 1, "B": 1}) {
 		t.Fatalf("ops %+v", ops)
+	}
+}
+
+// A conflict name fits in what file systems take, keeps the extension, and
+// is cut only between characters.
+func TestConflictPathsFit(t *testing.T) {
+	hash := strings.Repeat("0123456789abcdef", 4)
+	for _, orig := range []string{
+		"a.md",
+		"D/b",
+		"D/" + strings.Repeat("a", 252) + ".md",
+		"D/" + strings.Repeat("語", 84) + ".md",
+		strings.Repeat("a", 251) + ".key",
+		"." + strings.Repeat("e", 254),
+	} {
+		names := ConflictPaths(orig, hash)
+		if names[0] != ConflictPath(orig, hash) {
+			t.Errorf("the first name of %.20q is %q, not ConflictPath's %q", orig, names[0], ConflictPath(orig, hash))
+		}
+		seen := map[string]bool{orig: true}
+		for _, p := range names {
+			name := path.Base(p)
+			if seen[p] || path.Dir(p) != path.Dir(orig) || len(name) > 255 || !utf8.ValidString(name) || !IsConflictName(p) {
+				t.Errorf("%.20q gets the conflict name %q (%d bytes)", orig, p, len(name))
+			}
+			if ext := path.Ext(orig); ext != "" && len(ext) < 10 && path.Ext(p) != ext {
+				t.Errorf("%.20q gets the conflict name %q, without its extension", orig, p)
+			}
+			seen[p] = true
+		}
+	}
+}
+
+// Where the losing version goes depends on what its conflict name holds.
+// Both devices settle that alike.
+func TestWhereAConflictCopyGoes(t *testing.T) {
+	loser, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	names := ConflictPaths("n.md", loser)
+	file := func(p, hash string, v vector.Vector) Entry {
+		return Entry{Path: p, Kind: KindFile, Hash: hash, Vector: v, Meta: Meta{MTime: 1}}
+	}
+	mine := file("n.md", strings.Repeat("c", 64), vector.Vector{"A": 2, "B": 1})
+	mine.MTime = 2
+	theirs := file("n.md", loser, vector.Vector{"A": 1, "B": 2})
+	base := vector.Vector{"A": 5, "B": 5}
+	edited := vector.Vector{"A": 5, "B": 6}
+	gone := func(v vector.Vector) Entry {
+		return Entry{Path: names[0], Kind: KindFile, Hash: loser, Deleted: true, Vector: v}
+	}
+	for name, c := range map[string]struct {
+		local, remote []Entry
+		want          string
+		// newer is what the copy's version must be newer than, if any.
+		newer vector.Vector
+	}{
+		"nothing there":              {nil, nil, names[0], nil},
+		"the same content on both":   {[]Entry{file(names[0], loser, base)}, []Entry{file(names[0], loser, base)}, names[0], nil},
+		"an edited copy here":        {[]Entry{file(names[0], other, edited)}, []Entry{file(names[0], loser, base)}, names[1], nil},
+		"an edited copy there":       {[]Entry{file(names[0], loser, base)}, []Entry{file(names[0], other, edited)}, names[1], nil},
+		"a copy deleted there":       {[]Entry{file(names[0], loser, base)}, []Entry{gone(edited)}, names[0], edited},
+		"a copy deleted on both":     {[]Entry{gone(edited)}, []Entry{gone(edited)}, names[0], edited},
+		"two names taken by edits":   {[]Entry{file(names[0], other, base), file(names[1], other, base)}, nil, names[2], nil},
+		"a copy not downloaded here": {[]Entry{{Path: names[0], Kind: KindFile, Incomplete: true, Vector: base}}, nil, names[0], base},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := idx("A", append([]Entry{mine}, c.local...)...)
+			b := idx("B", append([]Entry{theirs}, c.remote...)...)
+			var vs []vector.Vector
+			for _, ops := range [][]Op{Reconcile(a, b), Reconcile(b, a)} {
+				var conflict *Op
+				for i, op := range ops {
+					if op.Kind == OpConflict {
+						conflict = &ops[i]
+					}
+				}
+				if conflict == nil || conflict.ConflictPath != c.want || conflict.ConflictHash != loser {
+					t.Fatalf("ops %+v; want the losing version at %s", ops, c.want)
+				}
+				for _, op := range ops {
+					if op.Path == c.want {
+						t.Fatalf("another op touches the copy: %+v", op)
+					}
+				}
+				if len(conflict.ConflictVector) == 0 || c.newer != nil && (!vector.Dominates(conflict.ConflictVector, c.newer) || vector.Equal(conflict.ConflictVector, c.newer)) {
+					t.Fatalf("the copy has version %v; want one newer than %v", conflict.ConflictVector, c.newer)
+				}
+				vs = append(vs, conflict.ConflictVector)
+			}
+			if !vector.Equal(vs[0], vs[1]) {
+				t.Fatalf("the two devices give the copy versions %v and %v", vs[0], vs[1])
+			}
+		})
 	}
 }

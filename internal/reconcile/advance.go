@@ -29,8 +29,10 @@ type AdvanceOptions struct {
 	// them are marked Incomplete instead of deleted.
 	Unconfirmed []string
 	// Ignored reports paths the library ignores. Their entries are kept but
-	// marked Incomplete: starting to ignore a path neither deletes it on
-	// peers nor forgets its history here, which a later edit builds on.
+	// marked Incomplete and Ignored: starting to ignore a path neither
+	// deletes it on peers nor forgets its history here, which a later edit
+	// builds on. Nor does it later, when the path is no longer ignored and
+	// isn't here: it may have been taken off this device meanwhile.
 	Ignored func(path string, isDir bool) bool
 	// Hold lists paths whose deletes wait for confirmation. Their entries
 	// stay as they were.
@@ -92,7 +94,10 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 			case old.Incomplete && len(old.Vector) == 0:
 				// Seen only as a placeholder or unreadable; this device never
 				// had a version of it to delete or to remember.
-			case ignored(p, old.Kind), underAny(unconfirmed, p):
+			case ignored(p, old.Kind):
+				old.Incomplete, old.Ignored = true, true
+				next.Entries[p] = old
+			case old.Ignored, underAny(unconfirmed, p):
 				old.Incomplete = true
 				next.Entries[p] = old
 			default:
@@ -132,6 +137,7 @@ func underAny(set map[string]bool, p string) bool {
 // evolve is old as the scan found it now. A new version records deviceID as
 // the device that made it and bumps key in its vector.
 func evolve(old Entry, s ScanItem, deviceID, key string) Entry {
+	old.Ignored = false
 	if s.Incomplete {
 		old.Incomplete = true
 		return old
