@@ -562,3 +562,78 @@ func TestHealthEndpoint(t *testing.T) {
 		t.Fatalf("body = %q", body[:n])
 	}
 }
+
+// Two devices use the same room name for every session, and the next one
+// often starts as the last one ends. Each must splice, and the relay must
+// keep answering everything else.
+func TestARoomNameIsUsedAgainAfterASession(t *testing.T) {
+	addr := startServer(t, 2*time.Second)
+	done := make(chan error, 1)
+	go func() {
+		for i := range 30 {
+			a, err := relay.Dial("ws://"+addr, "", "s", "a", "b", "notes", 5*time.Second)
+			if err != nil {
+				done <- fmt.Errorf("session %d: dial a: %w", i, err)
+				return
+			}
+			b, err := relay.Dial("ws://"+addr, "", "s", "a", "b", "notes", 5*time.Second)
+			if err != nil {
+				a.Close()
+				done <- fmt.Errorf("session %d: dial b: %w", i, err)
+				return
+			}
+			a.SetDeadline(time.Now().Add(5 * time.Second))
+			b.SetDeadline(time.Now().Add(5 * time.Second))
+			buf := make([]byte, 5)
+			if _, err := a.Write([]byte("hello")); err != nil {
+				done <- fmt.Errorf("session %d: write: %w", i, err)
+				return
+			}
+			if _, err := io.ReadFull(b, buf); err != nil || string(buf) != "hello" {
+				done <- fmt.Errorf("session %d: read %q: %v", i, buf, err)
+				return
+			}
+			// One end closes; the other sees the session end, and the
+			// next session starts at once.
+			a.Close()
+			if _, err := b.Read(buf); err == nil {
+				done <- fmt.Errorf("session %d: b read after a closed", i)
+				return
+			}
+			b.Close()
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("sessions through one room name stopped; the relay is stuck")
+	}
+	resp, err := http.Get("http://" + addr + "/health")
+	if err != nil {
+		t.Fatalf("the relay stopped answering: %v", err)
+	}
+	resp.Body.Close()
+}
+
+// A device that has the relay's answer to its close frame can dial the
+// same room again at once: the room it left is over, even if the relay
+// hasn't torn it down yet, so it gets a room of its own rather than 409.
+func TestTheRoomIsFreeOnceTheRelayAnswersAClose(t *testing.T) {
+	addr := startServer(t, 2*time.Second)
+	room := relay.RoomName("s", "a", "b", "notes")
+	for i := range 300 {
+		a, b := rawDial(t, addr, room), rawDial(t, addr, room)
+		code := make([]byte, 2)
+		binary.BigEndian.PutUint16(code, 1000)
+		a.send(0x8, code, true)
+		if op, _, err := a.recv(); err != nil || op != 0x8 {
+			t.Fatalf("session %d: the relay answered the close with %#x, %v", i, op, err)
+		}
+		a.conn.Close()
+		b.conn.Close()
+	}
+}

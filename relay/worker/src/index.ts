@@ -17,6 +17,18 @@ const ROOM_PATH = /^\/v1\/rooms\/([0-9a-f]{64})$/;
 // Synk's own frames are at most 1 MiB plus framing and TLS record overhead.
 const MAX_MESSAGE_BYTES = (1 << 20) + 64 * 1024;
 
+// What a device sends before the other one joins waits in storage, which
+// outlives hibernation, until the other device joins or the room ends. The
+// dialing device sends its TLS hello as soon as it has joined and nothing
+// more until it's answered, so the cap leaves plenty of room.
+const MAX_PENDING_BYTES = 2 * MAX_MESSAGE_BYTES;
+const PENDING = "pending:";
+const PENDING_BYTES = "pendingBytes";
+const PENDING_SEQ = "pendingSeq";
+
+// How long a room holds a lone first device, as synk-relay does.
+const ROOM_WAIT_MS = 30_000;
+
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
@@ -36,13 +48,36 @@ export default {
 
 export class Room extends DurableObject<Env> {
   async fetch(_request: Request): Promise<Response> {
-    if (this.ctx.getWebSockets().length >= 2) {
+    const here = this.ctx.getWebSockets().length;
+    if (here >= 2) {
       return new Response("room full", { status: 409 });
     }
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    log("join", { sockets: this.ctx.getWebSockets().length });
+    if (here === 0) {
+      // A new room: nothing from an earlier one is handed on, and the
+      // device waits for the other one only so long.
+      this.clearPending();
+      await this.ctx.storage.setAlarm(Date.now() + ROOM_WAIT_MS);
+    } else {
+      // Hand the new device what the other one sent while it was alone,
+      // in order, before anything it sends from now on.
+      const kv = this.ctx.storage.kv;
+      for (const [, frame] of kv.list<ArrayBuffer>({ prefix: PENDING })) {
+        server.send(frame);
+      }
+      this.clearPending();
+      await this.ctx.storage.deleteAlarm();
+    }
+    log("join", { sockets: here + 1 });
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // The wait for the second device ran out.
+  async alarm() {
+    if (this.ctx.getWebSockets().length < 2) {
+      this.closeAll(1001, "no peer joined");
+    }
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
@@ -56,15 +91,42 @@ export class Room extends DurableObject<Env> {
       this.closeAll(1009, "message too large");
       return;
     }
-    for (const peer of this.ctx.getWebSockets()) {
-      if (peer !== ws) {
-        try {
-          peer.send(message);
-        } catch {
-          // The other side is already gone; its close event tears the room down.
-        }
+    const others = this.ctx.getWebSockets().filter((peer) => peer !== ws);
+    if (others.length === 0) {
+      this.keepPending(message);
+      return;
+    }
+    for (const peer of others) {
+      try {
+        peer.send(message);
+      } catch {
+        // The other side is already gone; its close event tears the room down.
       }
     }
+  }
+
+  // keepPending stores a frame for the device that hasn't joined yet.
+  private keepPending(message: ArrayBuffer) {
+    const kv = this.ctx.storage.kv;
+    const bytes = (kv.get<number>(PENDING_BYTES) ?? 0) + message.byteLength;
+    if (bytes > MAX_PENDING_BYTES) {
+      log("rejected", { reason: "too much before the peer joined", size: bytes });
+      this.closeAll(1009, "too much data before the other device joined");
+      return;
+    }
+    const seq = (kv.get<number>(PENDING_SEQ) ?? 0) + 1;
+    kv.put(PENDING + String(seq).padStart(12, "0"), message);
+    kv.put(PENDING_SEQ, seq);
+    kv.put(PENDING_BYTES, bytes);
+  }
+
+  private clearPending() {
+    const kv = this.ctx.storage.kv;
+    for (const [key] of kv.list({ prefix: PENDING })) {
+      kv.delete(key);
+    }
+    kv.delete(PENDING_SEQ);
+    kv.delete(PENDING_BYTES);
   }
 
   async webSocketClose(_ws: WebSocket, code: number, reason: string) {
@@ -76,7 +138,8 @@ export class Room extends DurableObject<Env> {
     this.closeAll(1011, "peer error");
   }
 
-  // A splice with one end missing is useless, so either side leaving closes both.
+  // A splice with one end missing is useless, so either side leaving closes
+  // both, and nothing either sent is kept.
   private closeAll(code: number, reason: string) {
     for (const ws of this.ctx.getWebSockets()) {
       try {
@@ -85,6 +148,8 @@ export class Room extends DurableObject<Env> {
         // Already closed.
       }
     }
+    this.clearPending();
+    void this.ctx.storage.deleteAlarm();
     log("leave", { code });
   }
 }

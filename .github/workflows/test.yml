@@ -129,3 +129,20 @@ jobs:
           cache-dependency-path: relay/worker/package-lock.json
       - run: npm ci
       - run: npm run check
+      # The Go client must work against the Worker as well as synk-relay:
+      # the same contract test runs against both.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Go client against the Worker
+        run: |
+          set -euo pipefail
+          npx wrangler dev --ip 127.0.0.1 --port 8787 > "$RUNNER_TEMP/wrangler.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8787/health >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8787/health || { cat "$RUNNER_TEMP/wrangler.log"; exit 1; }
+          cd ../..
+          SYNK_TEST_WORKER_RELAY=ws://127.0.0.1:8787 go test -count=1 -run 'TestWorkerRelayKeepsTheContract' -v ./relay

@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -46,6 +47,10 @@ var (
 	errOversized = errors.New("relay: message too large")
 	errProtocol  = errors.New("relay: protocol violation")
 )
+
+// closeWait bounds how long a device's Close waits for the relay to
+// answer its close frame.
+const closeWait = time.Second
 
 // RoomWait is how long a room holds a lone first peer before closing it.
 // A splice with one end missing is useless.
@@ -124,7 +129,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	rm := s.rooms[roomName]
-	if rm == nil {
+	if rm == nil || rm.ending() {
+		// A room whose session is over leaves the table on its own; the
+		// next session through the same name gets a room of its own, even
+		// when a device dials it the moment it has left the last one.
 		rm = newRoom(s, roomName)
 		s.rooms[roomName] = rm
 	}
@@ -200,6 +208,22 @@ func newRoom(srv *Server, name string) *room {
 		rm.closeLocked(1001, "no peer joined")
 	})
 	return rm
+}
+
+// ending reports whether the room's session is over: the room is closed,
+// or a peer in it has left and teardown hasn't run yet.
+func (rm *room) ending() bool {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if rm.closed {
+		return true
+	}
+	for _, c := range rm.slots {
+		if c != nil && c.gone.Load() {
+			return true
+		}
+	}
+	return false
 }
 
 // claim reserves an empty slot, -1 when the room is full or closed.
@@ -328,10 +352,12 @@ func (rm *room) teardown(a, b *peerConn) {
 }
 
 // closeLocked tears the room down: both ends get a close frame and the
-// room leaves the server's table. Callers hold rm.mu. It is safe to call
-// more than once.
+// room leaves the server's table. Callers hold rm.mu, and it's released
+// on return. It is safe to call more than once: both directions of a
+// splice tear the room down.
 func (rm *room) closeLocked(code int, reason string) {
 	if rm.closed {
+		rm.mu.Unlock()
 		return
 	}
 	rm.closed = true
@@ -382,7 +408,7 @@ func wsHandshake(w *bufio.ReadWriter, r *http.Request) error {
 func wsAccept(key string) string {
 	h := sha1.New()
 	h.Write([]byte(key))
-	h.Write([]byte("258EAFA5-E914-47DA-95CA-5AB5DC106C7B"))
+	h.Write([]byte("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	return base64.StdEncoding.EncodeToString(h.Sum(nil))
 }
 
@@ -550,6 +576,13 @@ type peerConn struct {
 	closeCode   int // set when closed with a close frame; 0 otherwise
 	closeReason string
 	pending     []byte // unread remainder of the current frame
+
+	// gone mirrors closed for readers that mustn't wait for mu: a room
+	// asks it while it holds the server's lock, and mu is held for writes.
+	gone atomic.Bool
+	// reading is held by Read. Close reads the relay's answer to its
+	// close frame only when no Read is running.
+	reading sync.Mutex
 }
 
 // Read returns the next binary frame's payload, in chunks of at most len(p).
@@ -559,6 +592,8 @@ func (c *peerConn) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	c.reading.Lock()
+	defer c.reading.Unlock()
 	for len(c.pending) == 0 {
 		f, err := readFrame(c.r, c.server)
 		if err != nil {
@@ -639,20 +674,46 @@ func (c *peerConn) writeControl(opcode int, payload []byte) error {
 
 // closePeer sends a close frame and closes the connection.
 func (c *peerConn) closePeer(code int, reason string) {
+	if c.sendClose(code, reason) {
+		_ = c.conn.Close()
+	}
+}
+
+// sendClose marks the connection closed and sends a close frame. It
+// reports false if the connection was already closed.
+func (c *peerConn) sendClose(code int, reason string) bool {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.closed {
-		c.mu.Unlock()
-		return
+		return false
 	}
 	c.closed = true
+	c.gone.Store(true)
 	c.closeCode = code
 	c.closeReason = reason
+	if !c.server {
+		// The TLS session inside closes first, and once its close_notify
+		// is out it leaves the write deadline in the past. The close
+		// frame still has to go: the relay lets go of the room on it.
+		_ = c.conn.SetWriteDeadline(time.Now().Add(closeWait))
+	}
 	_ = writeFrame(c.w, opClose, closePayload(code, reason), !c.server)
 	if bw, ok := c.w.(*bufio.Writer); ok {
 		_ = bw.Flush()
 	}
-	c.mu.Unlock()
-	_ = c.conn.Close()
+	return true
+}
+
+// awaitClose reads until the other end's close frame or the end of the
+// connection, for at most closeWait, and drops what comes before it.
+func (c *peerConn) awaitClose() {
+	_ = c.conn.SetReadDeadline(time.Now().Add(closeWait))
+	for {
+		f, err := readFrame(c.r, c.server)
+		if err != nil || f.opcode == opClose {
+			return
+		}
+	}
 }
 
 // shutdown closes without a close frame (after an error or EOF).
@@ -663,6 +724,7 @@ func (c *peerConn) shutdown() {
 		return
 	}
 	c.closed = true
+	c.gone.Store(true)
 	c.mu.Unlock()
 	_ = c.conn.Close()
 }
@@ -675,11 +737,26 @@ func (c *peerConn) closeInfo() (int, string) {
 	return c.closeCode, c.closeReason
 }
 
-// LocalAddr and the rest implement net.Conn.
+// Close sends a close frame and closes the connection. On the device's
+// side it waits in between for the relay's close frame, for at most
+// closeWait, as RFC 6455 section 7.1.1 has a client do. The relay lets go
+// of the room once it has read the device's close frame, and a device
+// that syncs again right away dials the same room: it must find the room
+// free, not full. While a Read is running, Close doesn't wait: that Read
+// gets the relay's answer.
 func (c *peerConn) Close() error {
-	c.closePeer(1000, "")
+	if !c.sendClose(1000, "") {
+		return nil
+	}
+	if !c.server && c.reading.TryLock() {
+		c.awaitClose()
+		c.reading.Unlock()
+	}
+	_ = c.conn.Close()
 	return nil
 }
+
+// LocalAddr and the rest implement net.Conn.
 func (c *peerConn) LocalAddr() net.Addr           { return c.conn.LocalAddr() }
 func (c *peerConn) RemoteAddr() net.Addr          { return c.conn.RemoteAddr() }
 func (c *peerConn) SetDeadline(t time.Time) error { return c.conn.SetDeadline(t) }
