@@ -173,11 +173,30 @@ func wsUpgrade(br *bufio.Reader, raw net.Conn, u *url.URL, timeout time.Duration
 	return nil
 }
 
+// maxResponseHead bounds the relay's answer to an upgrade. The relay is
+// whoever answers at its address, and a device keeps no more of what it
+// says than a real answer takes.
+const maxResponseHead = 64 << 10
+
 // httpReadResponse reads a minimal HTTP/1.1 response: status line plus
 // headers. The body is not read (a 101 has none); any bytes beyond the
 // headers stay in br for the frame reader.
 func httpReadResponse(br *bufio.Reader) (wsResponse, error) {
-	statusLine, err := br.ReadString('\n')
+	room := maxResponseHead
+	readLine := func() (string, error) {
+		var line []byte
+		for {
+			part, err := br.ReadSlice('\n')
+			if room -= len(part); room < 0 {
+				return "", fmt.Errorf("response headers of more than %d bytes", maxResponseHead)
+			}
+			line = append(line, part...)
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				return string(line), err
+			}
+		}
+	}
+	statusLine, err := readLine()
 	if err != nil {
 		return wsResponse{}, err
 	}
@@ -194,7 +213,7 @@ func httpReadResponse(br *bufio.Reader) (wsResponse, error) {
 	}
 	h := make(map[string][]string)
 	for {
-		line, err := br.ReadString('\n')
+		line, err := readLine()
 		if err != nil {
 			return wsResponse{}, err
 		}

@@ -101,18 +101,21 @@ A room holds its first peer for the relay's wait period (30 seconds)
 until the second arrives, then closes with 1001 if it doesn't, and a
 peer that arrives after the room ended is refused with 1001. What the
 first peer sends while it waits reaches the second, in order, before
-anything sent after it joined: `synk-relay` leaves it unread in the
-connection, and the Worker keeps up to two frames' worth (about
-2.1 MiB) in storage, closing with 1009 past that. A third peer is
-refused with 409. When one peer leaves, the relay ends the room and
+anything sent after it joined: the relay keeps up to two frames' worth
+(about 2.1 MiB), `synk-relay` in memory and the Worker in storage, and
+closes with 1009 past that. A first peer that leaves while it waits ends
+the room, so the next one to join isn't handed a dead end. A third peer
+is refused with 409. When one peer leaves, the relay ends the room and
 closes the other side with the leaving peer's close code, or 1000; the
 next session through the same room name gets a new room. A peer leaves
 with a close frame and waits up to a second for the relay's before it
 closes the connection, as RFC 6455 section 7.1.1 has a client do, and
 `synk-relay` counts a room as over as soon as it has read a peer's close
 frame or lost its connection. So a device that syncs again at once, and
-dials the same room name, gets a new room rather than 409. Both relays
-pass the same contract test (`relay/contract_test.go`).
+dials the same room name, gets a new room rather than 409. The other
+device may answer the relay's close frame only later; that ends nothing
+but the session it was part of. Both relays pass the same contract test
+(`relay/contract_test.go`).
 
 The room name is 64 lowercase hex digits, derived by both peers from
 information they already hold (decisions 0012 and 0013):

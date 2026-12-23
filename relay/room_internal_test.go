@@ -2,10 +2,14 @@ package relay
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"net"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -167,4 +171,89 @@ func TestARoomIsOverOnceADeviceLeaves(t *testing.T) {
 	if !rm.ending() {
 		t.Fatal("a room that a device has left still counts as in use")
 	}
+}
+
+// The memory a frame takes grows with what arrives of it. The reader used
+// to take the whole length a frame's header claimed at once, so a client
+// could have the relay hold over 1 MiB with ten bytes.
+func TestAFrameTakesNoMemoryItsSenderOnlyClaims(t *testing.T) {
+	const conns = 200
+	head := []byte{0x82, 0x80 | 127, 0, 0, 0, 0, 0, 0x10, 0, 0, 1, 2, 3, 4} // 1 MiB, masked
+	var ends []net.Conn
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range conns {
+		near, far := net.Pipe()
+		ends = append(ends, near, far)
+		go func() { _, _ = readFrame(near, true) }()
+		if _, err := far.Write(head); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	for _, c := range ends {
+		_ = c.Close()
+	}
+	if got := after.HeapAlloc - before.HeapAlloc; after.HeapAlloc > before.HeapAlloc && got > conns*(payloadStep*2) {
+		t.Fatalf("%d frames that never arrived take %d bytes", conns, got)
+	}
+}
+
+// What arrives is what's returned, however it's split up and whatever its
+// length.
+func TestReadPayload(t *testing.T) {
+	for _, n := range []int{0, 1, payloadStep - 1, payloadStep, payloadStep + 1, 5*payloadStep + 7, MaxMessageBytes} {
+		want := make([]byte, n)
+		for i := range want {
+			want[i] = byte(i * 7)
+		}
+		got, err := readPayload(iotest.HalfReader(bytes.NewReader(append(slices.Clone(want), "next"...))), n)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("a payload of %d bytes: read %d, %v", n, len(got), err)
+		}
+		if n > 0 {
+			if _, err := readPayload(bytes.NewReader(want[:n-1]), n); err == nil {
+				t.Fatalf("a payload of %d bytes that's one short was taken", n)
+			}
+		}
+	}
+}
+
+// A relay's answer to an upgrade is bounded. The device used to read as
+// much of it as the relay sent, all into memory.
+func TestTheRelaysAnswerIsBounded(t *testing.T) {
+	endless := io.MultiReader(strings.NewReader("HTTP/1.1 101 Switching Protocols\r\nX: "), neverEnding('a'))
+	if _, err := httpReadResponse(bufio.NewReader(endless)); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Fatalf("a header without an end: %v", err)
+	}
+	lines := io.MultiReader(strings.NewReader("HTTP/1.1 101 Switching Protocols\r\n"), repeating("X: y\r\n"))
+	if _, err := httpReadResponse(bufio.NewReader(lines)); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Fatalf("headers without an end: %v", err)
+	}
+	// A long header a proxy adds is fine.
+	long := "HTTP/1.1 101 Switching Protocols\r\nX-Long: " + strings.Repeat("a", 20_000) + "\r\nSec-WebSocket-Accept: yes\r\n\r\nrest"
+	br := bufio.NewReader(strings.NewReader(long))
+	resp, err := httpReadResponse(br)
+	if err != nil || resp.status != 101 || resp.header.Get("Sec-WebSocket-Accept") != "yes" {
+		t.Fatalf("a real answer: %+v, %v", resp, err)
+	}
+	if rest, _ := io.ReadAll(br); string(rest) != "rest" {
+		t.Fatalf("what follows the answer: %q", rest)
+	}
+}
+
+type neverEnding byte
+
+func (b neverEnding) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
+}
+
+type repeating string
+
+func (s repeating) Read(p []byte) (int, error) {
+	return copy(p, strings.Repeat(string(s), len(p)/len(s)+1)[:max(len(p)/len(s), 1)*len(s)]), nil
 }

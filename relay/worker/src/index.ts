@@ -29,6 +29,11 @@ const PENDING_SEQ = "pendingSeq";
 // How long a room holds a lone first device, as synk-relay does.
 const ROOM_WAIT_MS = 30_000;
 
+// What closeAll attaches to a socket: its session is over. The socket itself
+// stays with the object until its device has answered the close frame, which
+// may be after the next session has started in the room.
+const OVER = "over";
+
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
@@ -47,8 +52,14 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 export class Room extends DurableObject<Env> {
+  // The sockets of the session now in the room, without those of an earlier
+  // one that are still closing.
+  private present(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => ws.deserializeAttachment() !== OVER);
+  }
+
   async fetch(_request: Request): Promise<Response> {
-    const here = this.ctx.getWebSockets().length;
+    const here = this.present().length;
     if (here >= 2) {
       return new Response("room full", { status: 409 });
     }
@@ -75,12 +86,15 @@ export class Room extends DurableObject<Env> {
 
   // The wait for the second device ran out.
   async alarm() {
-    if (this.ctx.getWebSockets().length < 2) {
+    if (this.present().length < 2) {
       this.closeAll(1001, "no peer joined");
     }
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+    if (ws.deserializeAttachment() === OVER) {
+      return;
+    }
     if (typeof message === "string") {
       log("rejected", { reason: "text frame" });
       this.closeAll(1003, "binary frames only");
@@ -91,7 +105,7 @@ export class Room extends DurableObject<Env> {
       this.closeAll(1009, "message too large");
       return;
     }
-    const others = this.ctx.getWebSockets().filter((peer) => peer !== ws);
+    const others = this.present().filter((peer) => peer !== ws);
     if (others.length === 0) {
       this.keepPending(message);
       return;
@@ -129,11 +143,17 @@ export class Room extends DurableObject<Env> {
     kv.delete(PENDING_BYTES);
   }
 
-  async webSocketClose(_ws: WebSocket, code: number, reason: string) {
+  async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    if (ws.deserializeAttachment() === OVER) {
+      return; // the end of a session that closeAll has already ended
+    }
     this.closeAll(sendableCode(code), reason);
   }
 
-  async webSocketError(_ws: WebSocket, error: unknown) {
+  async webSocketError(ws: WebSocket, error: unknown) {
+    if (ws.deserializeAttachment() === OVER) {
+      return;
+    }
     log("error", { error: String(error) });
     this.closeAll(1011, "peer error");
   }
@@ -141,7 +161,8 @@ export class Room extends DurableObject<Env> {
   // A splice with one end missing is useless, so either side leaving closes
   // both, and nothing either sent is kept.
   private closeAll(code: number, reason: string) {
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.present()) {
+      ws.serializeAttachment(OVER);
       try {
         ws.close(code, reason);
       } catch {
