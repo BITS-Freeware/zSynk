@@ -46,7 +46,9 @@ struct SynkClient {
         try await get("apps")
     }
 
-    func libraries() async throws -> [LibraryState] {
+    /// The libraries as the config holds them. Their counts and errors
+    /// are in the status (`LibraryState`).
+    func libraries() async throws -> [SynkLibrary] {
         try await get("libraries")
     }
 
@@ -218,12 +220,65 @@ struct SynkClient {
         return out.name
     }
 
+    /// Sets the relay this device dials when a direct connection fails;
+    /// an empty URL clears it. Answers with the relay as saved.
+    func setRelay(_ url: String) async throws -> String {
+        let out: RelayResponse = try await post("config/relay", body: ["relay": url])
+        return out.relay
+    }
+
+    /// Replaces this device's ignore patterns for a library.
+    func setIgnore(libraryID: String, patterns: [String]) async throws -> SynkLibrary {
+        let out: LibraryResponse = try await post("libraries/\(libraryID)/ignore", body: ["ignore": patterns])
+        return out.library
+    }
+
+    /// How much history the vault keeps, and holds.
+    func vault() async throws -> VaultState {
+        try await get("vault")
+    }
+
+    /// Sets how much history the vault keeps; in each limit, 0 is none.
+    func setVaultLimits(_ limits: VaultLimits) async throws -> VaultState {
+        try await post("vault/settings", body: [
+            "keepVersions": limits.keepVersions,
+            "maxAgeDays": limits.maxAgeDays,
+            "maxBytes": limits.maxBytes
+        ])
+    }
+
+    /// Lets the history limits apply to the copies mass deletes left in a
+    /// library. Answers with how many copies it released.
+    func releaseVault(libraryID: String) async throws -> Int {
+        let out: ReleasedResponse = try await post("vault/release", body: ["library": libraryID])
+        return out.released
+    }
+
+    /// Encrypts the versions and copies this device keeps under a
+    /// passphrase. Every stored copy is sealed before the daemon answers,
+    /// which can take a long time, so the request waits an hour.
+    func enableEncryption(passphrase: String) async throws {
+        let _: EncryptionResponse = try await post("config/encryption/enable", body: ["passphrase": passphrase],
+                                                   timeout: 3600)
+    }
+
+    /// Turns encryption off, which needs the passphrase. Like turning it
+    /// on, it rewrites every stored copy before it answers.
+    func disableEncryption(passphrase: String) async throws {
+        let _: EncryptionResponse = try await post("config/encryption/disable", body: ["passphrase": passphrase],
+                                                   timeout: 3600)
+    }
+
     // MARK: Plumbing
 
     private struct PathsResponse: Decodable { let paths: [String] }
     private struct VersionsResponse: Decodable { let versions: [SynkVersion] }
     private struct RestoreResponse: Decodable { let restored: SynkVersion }
     private struct NameResponse: Decodable { let name: String }
+    private struct RelayResponse: Decodable { let relay: String }
+    private struct LibraryResponse: Decodable { let library: SynkLibrary }
+    private struct ReleasedResponse: Decodable { let released: Int }
+    private struct EncryptionResponse: Decodable { let vaultEncrypted: Bool }
 
     private func request(_ method: String, _ path: String, body: Data?) -> URLRequest {
         var req = URLRequest(url: base.appending(path: "v1/" + path))
@@ -240,9 +295,14 @@ struct SynkClient {
         try await run(request("GET", path, body: nil))
     }
 
-    private func post<T: Decodable>(_ path: String, body: [String: Any]?) async throws -> T {
+    private func post<T: Decodable>(_ path: String, body: [String: Any]?,
+                                    timeout: TimeInterval? = nil) async throws -> T {
         let data = try body.map { try JSONSerialization.data(withJSONObject: $0) } ?? Data("{}".utf8)
-        return try await run(request("POST", path, body: data))
+        var req = request("POST", path, body: data)
+        if let timeout {
+            req.timeoutInterval = timeout
+        }
+        return try await run(req)
     }
 
     private func delete(_ path: String) async throws {

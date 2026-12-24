@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -9,14 +8,15 @@ import (
 )
 
 // openVault opens the node's vault. A vault that has been encrypted needs
-// its key: the environment supplies the passphrase (SYNK_VAULT_PASSPHRASE)
-// and the vault's keycheck proves it, before anything is read. An
-// encrypted vault with no passphrase fails loudly rather than serving
-// nothing quietly.
-func openVault(dataDir string) (*vault.Vault, []byte, error) {
+// its key: the caller supplies the passphrase and the vault's keycheck
+// proves it, before anything is read. An encrypted vault with no
+// passphrase fails loudly rather than serving nothing quietly, and so
+// does a passphrase given for a vault that isn't encrypted: a missing
+// keycheck must not quietly turn encryption off.
+func openVault(dataDir, passphrase string) (*vault.Vault, []byte, error) {
 	root := filepath.Join(dataDir, "vault")
 	var key []byte
-	if pass := strings.TrimSpace(os.Getenv("SYNK_VAULT_PASSPHRASE")); pass != "" {
+	if pass := strings.TrimSpace(passphrase); pass != "" {
 		k, err := vault.KeyForPassphrase(root, pass)
 		if err != nil {
 			return nil, nil, err

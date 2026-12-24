@@ -113,9 +113,22 @@ func LockPath(dataDir string) string {
 	return filepath.Join(dataDir, "lock")
 }
 
+// PassphraseEnv names the environment variable Open reads an encrypted
+// vault's passphrase from.
+const PassphraseEnv = "SYNK_VAULT_PASSPHRASE"
+
 // Open opens the node whose data is in dataDir. Only one Node may have a
-// data folder open at a time, in any process, until it's closed.
+// data folder open at a time, in any process, until it's closed. An
+// encrypted vault's passphrase comes from PassphraseEnv.
 func Open(dataDir, deviceName string) (*Node, error) {
+	return OpenWithPassphrase(dataDir, deviceName, os.Getenv(PassphraseEnv))
+}
+
+// OpenWithPassphrase is Open with the vault's passphrase given, for a
+// caller that has it from somewhere other than the environment, such as
+// the Mac app handing it over a pipe. An empty passphrase opens a vault
+// that isn't encrypted.
+func OpenWithPassphrase(dataDir, deviceName, passphrase string) (*Node, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -129,7 +142,7 @@ func Open(dataDir, deviceName string) (*Node, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: locking %s: %w", dataDir, err)
 	}
-	n, err := open(dataDir, deviceName)
+	n, err := open(dataDir, deviceName, passphrase)
 	if err != nil {
 		_ = lock.Release()
 		return nil, err
@@ -151,7 +164,7 @@ func (n *Node) Close() error {
 	return err
 }
 
-func open(dataDir, deviceName string) (*Node, error) {
+func open(dataDir, deviceName, passphrase string) (*Node, error) {
 	dev, key, err := identity.LoadOrCreate(dataDir, deviceName)
 	if err != nil {
 		return nil, err
@@ -178,7 +191,7 @@ func open(dataDir, deviceName string) (*Node, error) {
 			return nil, err
 		}
 	}
-	v, vaultKey, err := openVault(dataDir)
+	v, vaultKey, err := openVault(dataDir, passphrase)
 	if err != nil {
 		return nil, err
 	}

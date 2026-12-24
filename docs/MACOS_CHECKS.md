@@ -92,3 +92,20 @@ reported normally.
 
 **Verdict.** Confirmed. TCC denials behave the same as permission
 denials in `filepath.WalkDir`, so the same code path covers them.
+
+## Encryption in the Mac app
+
+The app keeps the encryption passphrase in the login keychain and hands
+it to the daemon on a pipe ([decision 0029](decisions/0029-the-mac-app-keeps-the-passphrase-in-the-keychain.md)).
+
+- `apps/macos/Synk/Passphrase.swift` reads, saves, and forgets the
+  keychain item, one per data folder.
+- `apps/macos/Synk/Daemon.swift` runs `synk serve --passphrase-stdin`
+  with the passphrase waiting in its standard input, and reports the
+  daemon's reason when it stops while starting.
+
+**Not yet checked on a Mac.** `DaemonPassphraseTests` runs in CI's app
+(macos) job. What it can't show: that the app opens without asking after
+encryption is turned on, that macOS asks once per ad-hoc build whether
+the app may read the item, and that deleting the item in Keychain Access
+brings the passphrase screen back.
