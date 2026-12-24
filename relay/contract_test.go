@@ -115,6 +115,45 @@ func relayContract(t *testing.T, url string) {
 		}
 	})
 
+	// The relay ends a room for both devices as soon as one leaves, and
+	// the other may take a while to notice: it's busy, or its network is
+	// slow. Its leaving is the old session's, and must not touch the one
+	// that has started in the room since.
+	t.Run("a device slow to leave the last session", func(t *testing.T) {
+		s := secret()
+		a, late := dial(t, s), dial(t, s)
+		exchange(t, a, late, "hello")
+		a.Close()
+		// late hasn't read the relay's close frame, nor answered it.
+		c := dial(t, s)
+		if _, err := c.Write([]byte("early")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		late.Close()
+		time.Sleep(300 * time.Millisecond)
+		d := dial(t, s)
+		exchange(t, d, c, "from the new session")
+		got := make([]byte, len("early"))
+		if _, err := io.ReadFull(d, got); err != nil || string(got) != "early" {
+			t.Fatalf("read %q, %v; want what the new session's first device sent", got, err)
+		}
+	})
+
+	// A device that joins, waits alone, and gives up leaves the room free:
+	// the next one to join isn't handed a dead end.
+	t.Run("a device that left before the other joined", func(t *testing.T) {
+		s := secret()
+		gone := dial(t, s)
+		if _, err := gone.Write([]byte("hello, anyone")); err != nil {
+			t.Fatal(err)
+		}
+		gone.Close()
+		a, b := dial(t, s), dial(t, s)
+		exchange(t, a, b, "hello")
+		exchange(t, b, a, "world")
+	})
+
 	t.Run("the room used again", func(t *testing.T) {
 		s := secret()
 		for i := range 3 {

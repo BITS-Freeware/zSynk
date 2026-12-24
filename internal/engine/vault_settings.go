@@ -58,7 +58,7 @@ func (n *Node) SetVaultSettings(s config.VaultSettings) error {
 // applyVaultLimitsLocked hands the configured limits to the open vault.
 func (n *Node) applyVaultLimitsLocked() {
 	s := n.Config.VaultLimits()
-	n.Vault.SetLimits(s.KeepVersions, time.Duration(s.MaxAgeDays)*24*time.Hour, s.MaxBytes)
+	n.Vault.SetLimits(s.KeepVersions, config.Days(s.MaxAgeDays), s.MaxBytes)
 }
 
 // vault is the node's vault, which turning encryption on or off replaces.

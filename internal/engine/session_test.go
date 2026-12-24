@@ -353,6 +353,32 @@ func TestCorruptContentHeals(t *testing.T) {
 	wantFile(t, dirB, "a.md", "original")
 }
 
+// Content that's damaged on the device that needs it, after it arrived and
+// before it was applied, is asked for again. It used to count as there, so
+// every later sync skipped it and then failed to apply it.
+func TestCorruptReceivedContentHeals(t *testing.T) {
+	for name, damaged := range map[string]string{"changed": "tampered", "short": "orig"} {
+		t.Run(name, func(t *testing.T) {
+			a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+			must(t, Pair(a, b))
+			addrA := listen(t, a)
+			dirA, dirB := library(t, a, "notes"), library(t, b, "notes")
+			writeFile(t, dirA, "a.md", "original")
+			writeFile(t, dirA, "Talk.key/Data/part", "original")
+			h := atomicfile.HashBytes([]byte("original"))
+			_, err := b.Store.Put([]byte("original"))
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(b.Store.Root, "objects", h[:2], h[2:4], h), []byte(damaged), 0o600))
+			if err := b.SyncWith(addrA, "notes"); err == nil {
+				t.Fatal("B applied content that was damaged in its store")
+			}
+			must(t, b.SyncWith(addrA, "notes"))
+			wantFile(t, dirB, "a.md", "original")
+			wantFile(t, dirB, "Talk.key/Data/part", "original")
+		})
+	}
+}
+
 // A sync succeeds only if both devices apply what they received. Each
 // applies its own changes either way.
 func TestSyncReportsTheOtherDevicesFailure(t *testing.T) {
@@ -692,7 +718,7 @@ func TestPairingThroughADeviceInTheMiddleFails(t *testing.T) {
 		_, err := transport.ReadMsg(c)
 		got <- err == nil
 	})
-	if err := b.JoinPeer(pinned, sess.Code, sess.Token, a.Fingerprint()); !errors.Is(err, ErrPairingRejected) {
+	if err := b.JoinPeer(pinned, sess.Code, sess.Token, a.Fingerprint()); !errors.Is(err, ErrOtherDevice) {
 		t.Fatalf("B paired with a key other than the offer's: %v", err)
 	}
 	<-done
@@ -752,20 +778,24 @@ func TestOfferPairsOneDevice(t *testing.T) {
 }
 
 func TestPairingRejections(t *testing.T) {
-	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+	a, b, other := openNode(t, "Mac"), openNode(t, "iPhone"), openNode(t, "iPad")
 	addrA := listen(t, a)
 	sess := offer(t, a)
 	guess, err := pairing.NewSession()
 	must(t, err)
-	for name, try := range map[string][3]string{
-		"a wrong code":            {guess.Code, sess.Token, a.Fingerprint()},
-		"a wrong token":           {sess.Code, guess.Token, a.Fingerprint()},
-		"a malformed token":       {sess.Code, "not-a-token", a.Fingerprint()},
-		"another fingerprint":     {sess.Code, sess.Token, b.Fingerprint()},
-		"a malformed fingerprint": {sess.Code, sess.Token, "abc123"},
+	for name, try := range map[string]struct {
+		code, token, fingerprint string
+		want                     error
+	}{
+		"a wrong code":      {guess.Code, sess.Token, a.Fingerprint(), ErrPairingRejected},
+		"a wrong token":     {sess.Code, guess.Token, a.Fingerprint(), ErrPairingRejected},
+		"a malformed token": {sess.Code, "not-a-token", a.Fingerprint(), ErrPairingRejected},
+		// The offering device may still answer at another address.
+		"another fingerprint":     {sess.Code, sess.Token, other.Fingerprint(), ErrOtherDevice},
+		"a malformed fingerprint": {sess.Code, sess.Token, "abc123", ErrPairingRejected},
 	} {
-		if err := b.JoinPeer(addrA, try[0], try[1], try[2]); !errors.Is(err, ErrPairingRejected) {
-			t.Errorf("%s: %v", name, err)
+		if err := b.JoinPeer(addrA, try.code, try.token, try.fingerprint); !errors.Is(err, try.want) {
+			t.Errorf("%s: %v; want %v", name, err, try.want)
 		}
 	}
 	if len(a.Status().Peers) != 0 || len(b.Status().Peers) != 0 {
@@ -775,6 +805,24 @@ func TestPairingRejections(t *testing.T) {
 	// are read as people type them.
 	fp := strings.ToUpper(a.Fingerprint())
 	joinOffer(t, b, addrA, &pairing.Session{Code: strings.ToLower(sess.Code), Token: sess.Token}, fp[:8]+":"+fp[8:])
+}
+
+// A device's own link, pasted back into it, would otherwise pair it with
+// itself and use up the offer.
+func TestADeviceNeverPairsWithItself(t *testing.T) {
+	a, b := openNode(t, "Mac"), openNode(t, "iPhone")
+	addrA := listen(t, a)
+	sess := offer(t, a)
+	if err := a.JoinPeer(addrA, sess.Code, sess.Token, a.Fingerprint()); !errors.Is(err, ErrPairingRejected) {
+		t.Errorf("its own link: %v; want %v", err, ErrPairingRejected)
+	}
+	if err := a.JoinPeer(addrA, sess.Code, sess.Token, ""); !errors.Is(err, ErrOtherDevice) {
+		t.Errorf("its own code and token: %v; want %v", err, ErrOtherDevice)
+	}
+	if peers := a.Status().Peers; len(peers) != 0 {
+		t.Fatalf("paired with itself: %v", peers)
+	}
+	joinOffer(t, b, addrA, sess, a.Fingerprint())
 }
 
 func TestOfferExpires(t *testing.T) {

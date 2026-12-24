@@ -170,8 +170,10 @@ func (p *Partial) Finish() error {
 		_ = os.Remove(filepath.Join(p.s.partialDir(), p.hash))
 		return fmt.Errorf("%w: expected %s got %s", ErrCorrupt, p.hash, got)
 	}
-	if p.s.seal != nil {
-		return p.finishSealed()
+	p.s.mu.RLock()
+	defer p.s.mu.RUnlock()
+	if seal := p.s.sealer(); seal != nil {
+		return p.finishSealed(seal)
 	}
 	dst, err := p.s.pathFor(p.hash)
 	if err != nil {
@@ -190,7 +192,7 @@ func (p *Partial) Finish() error {
 
 // finishSealed stores the verified staged content sealed, and removes
 // the plaintext it was staged as.
-func (p *Partial) finishSealed() error {
+func (p *Partial) finishSealed(seal Sealer) error {
 	if _, err := p.f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -202,7 +204,7 @@ func (p *Partial) finishSealed() error {
 		_ = os.Remove(sealed.Name())
 		return err
 	}
-	if _, err := p.s.seal.SealReader(io.LimitReader(p.f, p.n), sealed.Name()); err != nil {
+	if _, err := seal.SealReader(io.LimitReader(p.f, p.n), sealed.Name()); err != nil {
 		_ = os.Remove(sealed.Name())
 		return err
 	}

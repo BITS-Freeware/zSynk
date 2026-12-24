@@ -149,3 +149,33 @@ func TestMeasureRemovesNothing(t *testing.T) {
 		t.Fatal("measuring set the usage Prune reports")
 	}
 }
+
+// Versions are kept in the order they were made, even after the clock was
+// set back. A version named only by the time counted as the oldest then,
+// and the count limit removed it as soon as it was kept.
+func TestAVersionKeptWithTheClockSetBackIsTheNewest(t *testing.T) {
+	v := open(t)
+	v.Keep = 2
+	snap(t, v, "a.md", "first", "pre-overwrite")
+	snap(t, v, "a.md", "second", "pre-overwrite")
+	dir := v.PathDir("lib", "a.md")
+	names, err := versionNames(dir)
+	if err != nil || len(names) != 2 {
+		t.Fatalf("a.md has versions %q, %v", names, err)
+	}
+	for i, name := range names {
+		ahead := time.Now().UTC().Add(time.Duration(24+i) * time.Hour).Format(stampFormat)
+		if err := os.Rename(filepath.Join(dir, name), filepath.Join(dir, ahead)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := time.Now()
+	snap(t, v, "a.md", "third", "pre-overwrite")
+	if got := contents(t, v, "a.md"); !slices.Equal(got, []string{"third", "second"}) {
+		t.Fatalf("a.md keeps %q; want the third version and the second", got)
+	}
+	vs, err := v.Versions("lib", "a.md")
+	if err != nil || vs[0].At.Before(before.Add(-time.Minute)) || vs[0].At.After(time.Now()) {
+		t.Fatalf("the newest version says %+v, %v; want when it was kept", vs[0], err)
+	}
+}

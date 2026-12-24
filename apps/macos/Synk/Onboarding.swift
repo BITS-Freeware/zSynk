@@ -113,39 +113,13 @@ struct OnboardingView: View {
         VStack(spacing: 16) {
             Text("Add another device")
                 .font(.title)
-            Text("On the other device, open zSynk and scan this code — or pick a device on your network.")
+            Text("On the other device, open zSynk and scan this code or paste its link.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 500)
 
-            if let pair = model.pair {
-                VStack(spacing: 12) {
-                    QRCodeView(text: pair.qr)
-                        .frame(width: 240, height: 240)
-                    Text(pair.code)
-                        .font(.system(size: 36, weight: .bold, design: .monospaced))
-                    Text("or paste a code from the other device")
-                        .foregroundStyle(.secondary)
-                    TextField("synk://pair?...", text: .constant(""))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 400)
-                        .onSubmit { /* paste handling is a Phase 4 follow-up */ }
-                }
-                .padding()
-            }
-
-            Button("Show pairing code") {
-                Task { await model.offerPair() }
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-
-            Divider()
-                .padding(.vertical, 4)
-
-            Text("Or discover nearby")
-                .font(.headline)
-            BonjourDiscoveryView()
+            PairPanel()
+            MessageLines()
 
             if let peers = model.status?.peers, !peers.isEmpty {
                 Divider()
@@ -373,84 +347,6 @@ struct HeldDeleteSection: View {
         }
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-// MARK: - Bonjour Discovery
-
-/// Discovers Synk services on the local network via mDNS/Bonjour.
-struct BonjourDiscoveryView: View {
-    @EnvironmentObject var model: SynkModel
-    @State private var discovered: [DiscoveredDevice] = []
-    @State private var browsing = false
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if !browsing {
-                Button("Start browsing") {
-                    startBrowsing()
-                }
-                .buttonStyle(.bordered)
-            } else if discovered.isEmpty {
-                HStack {
-                    ProgressView()
-                    Text("Looking for devices...")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
-                .padding(.vertical, 8)
-            } else {
-                ForEach(discovered) { device in
-                    DiscoveredDeviceView(device: device)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func startBrowsing() {
-        browsing = true
-        discovered = []
-        model.startBonjourDiscovery { devices in
-            discovered = devices
-        }
-    }
-}
-
-struct DiscoveredDevice: Identifiable {
-    let id: String
-    let name: String
-    let deviceID: String
-    let address: String
-}
-
-struct DiscoveredDeviceView: View {
-    let device: DiscoveredDevice
-    @EnvironmentObject var model: SynkModel
-    @State private var pairing = false
-
-    var body: some View {
-        HStack {
-            Image(systemName: "computer")
-                .foregroundStyle(.secondary)
-            Text(device.name)
-                .font(.body)
-            Spacer()
-            if pairing {
-                ProgressView()
-                    .scaleEffect(0.8)
-            } else {
-                Button("Pair") {
-                    pairing = true
-                    Task {
-                        await model.pairWithDevice(device.deviceID, address: device.address)
-                        pairing = false
-                    }
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-        .padding(.vertical, 4)
     }
 }
 

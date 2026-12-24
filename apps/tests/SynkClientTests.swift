@@ -181,6 +181,23 @@ final class SynkClientTests: XCTestCase {
         XCTAssertTrue(versions.isEmpty, "a new library has versions: \(versions)")
     }
 
+    /// A Mac's own link, pasted back into it, neither pairs it with itself
+    /// nor uses up the offer.
+    func testOwnPairingLinkIsRefused() async throws {
+        let fixture = try await DaemonFixture(two: true)
+        defer { fixture.stop() }
+
+        let offer = try await fixture.clientA.startPair()
+        let link = try XCTUnwrap(PairLink(link: offer.qr))
+        do {
+            try await fixture.clientA.joinPair(link)
+            XCTFail("a device paired with itself")
+        } catch {}
+        let status = try await fixture.clientA.status()
+        XCTAssertTrue(status.peers.isEmpty)
+        try await fixture.clientB.joinPair(link)
+    }
+
     /// A synk://pair link parses, as the Go side writes it.
     func testPairLinkParsing() {
         let raw = "synk://pair?v=2&code=ABCD-EFGH-JKLM-NPQR&token=abcdef0123456789&fp=01%3AAB" +

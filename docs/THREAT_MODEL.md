@@ -17,7 +17,7 @@ A zSynk device trusts, in decreasing order:
 
 1. **The user's own account.** Anything running as the user can read the data folder, the API token in it, and the keys. This is the base trust; zSynk can't defend against it (see "Other local users").
 2. **Paired devices.** After a pairing exchange, a device holds the other's public key and syncs the libraries shared with it.
-3. **The local network.** Unpaired devices on the same network can connect to the peer port but prove nothing, and get refused.
+3. **The local network.** Unpaired devices on the same network can connect to the peer port but prove nothing, and get refused. zSynk doesn't announce itself there ([decision 0032](decisions/0032-devices-pair-by-link-and-stay-quiet.md)).
 4. **Everything else**, including the internet: the peer port refuses addresses it doesn't consider local unless `allowInternetPeers` is set, and the API listens on loopback only.
 
 ## Adversaries and faults
@@ -91,7 +91,7 @@ What stops it, in `relay/` and `internal/engine` ([decisions 0012](decisions/001
 - **One room per library.** The room name folds in the library's ID, so two libraries of one pair never share a room (`TestTwoLibrariesOfAPairUseSeparateRooms`).
 - **A room serves its pair only.** The device answering in a room takes no pairing there, even with the offer's code and token, and serves no other paired device (`TestARelayAnswerTakesNoPairing`, `TestARelayAnswerServesOnlyItsRoomsDevice`).
 
-What remains: the relay sees room names, which pairs are active and when, and the sizes and timing of their traffic, and the Worker's request logs keep the room names. A room name derives from the two devices' public keys, so anyone holding both keys can compute it and take a slot, and a hostile relay can refuse or stall any rendezvous. `synk-relay` limits what one client can hold: a request has 10 seconds to send its headers, a room closes after 5 minutes with no traffic either way, and it holds at most 1,024 rooms at once (`-max-rooms` and `-idle` change the last two). Someone on the internet can still fill the rooms: relayed sync stops until theirs close, and nothing is exposed.
+What remains: the relay sees room names, which pairs are active and when, and the sizes and timing of their traffic, and the Worker's request logs keep the room names. A room name derives from the two devices' public keys, so anyone holding both keys can compute it and take a slot, and a hostile relay can refuse or stall any rendezvous. `synk-relay` limits what one client can hold: a request has 10 seconds to send its headers, a room closes after 5 minutes with no traffic either way, and it holds at most 1,024 rooms at once (`-max-rooms` and `-idle` change the last two). The memory a connection takes follows what it has sent, not the length a frame claims, up to one frame, and two more while a device waits for the other. Someone on the internet can still fill the rooms: relayed sync stops until theirs close, and nothing is exposed.
 
 ### A stolen device or disk image
 

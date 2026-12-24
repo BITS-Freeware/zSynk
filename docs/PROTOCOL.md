@@ -76,7 +76,7 @@ proof   = hex(HMAC-SHA256(key = token bytes,
 
 Here `role` is `join` or `accept`, and `code` is upper case with dashes and spaces removed.
 
-1. The joining device dials the offer's addresses in turn until one answers, refusing any key whose fingerprint isn't the link's `fp`. It sends `pair-join` with its name, its listen port, and its `join` proof.
+1. The joining device dials the offer's addresses in turn until one answers, refusing any key whose fingerprint isn't the link's `fp`, and its own key. It sends `pair-join` with its name, its listen port, and its `join` proof.
 2. The offering device checks the proof against its offer, saves the joining device's key and name, and saves the address it connected from, with the port the joining device gave. It answers `pair-ok` with its own name, listen port, and `accept` proof, or with `error`.
 3. The joining device checks the `accept` proof, then saves the offering device's key and name, and the address it dialed.
 
@@ -101,18 +101,21 @@ A room holds its first peer for the relay's wait period (30 seconds)
 until the second arrives, then closes with 1001 if it doesn't, and a
 peer that arrives after the room ended is refused with 1001. What the
 first peer sends while it waits reaches the second, in order, before
-anything sent after it joined: `synk-relay` leaves it unread in the
-connection, and the Worker keeps up to two frames' worth (about
-2.1 MiB) in storage, closing with 1009 past that. A third peer is
-refused with 409. When one peer leaves, the relay ends the room and
+anything sent after it joined: the relay keeps up to two frames' worth
+(about 2.1 MiB), `synk-relay` in memory and the Worker in storage, and
+closes with 1009 past that. A first peer that leaves while it waits ends
+the room, so the next one to join isn't handed a dead end. A third peer
+is refused with 409. When one peer leaves, the relay ends the room and
 closes the other side with the leaving peer's close code, or 1000; the
 next session through the same room name gets a new room. A peer leaves
 with a close frame and waits up to a second for the relay's before it
 closes the connection, as RFC 6455 section 7.1.1 has a client do, and
 `synk-relay` counts a room as over as soon as it has read a peer's close
 frame or lost its connection. So a device that syncs again at once, and
-dials the same room name, gets a new room rather than 409. Both relays
-pass the same contract test (`relay/contract_test.go`).
+dials the same room name, gets a new room rather than 409. The other
+device may answer the relay's close frame only later; that ends nothing
+but the session it was part of. Both relays pass the same contract test
+(`relay/contract_test.go`).
 
 The room name is 64 lowercase hex digits, derived by both peers from
 information they already hold (decisions 0012 and 0013):
@@ -185,9 +188,10 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 | `kind` | `file`, `package`, or `dir` (a folder) |
 | `hash` | The SHA-256 of a file's content, or of a package's manifest. A folder has none |
 | `size` | A file's size in bytes, or the sum of a package's parts. A folder's is 0 |
-| `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone |
+| `vector` | The version vector: a counter for each replica that changed the path. A replica is a device's history of one library, keyed by the device ID, a dot, and 8 hex digits; counts from older versions of zSynk are keyed by the device ID alone, and a conflict copy counts under `conflict-` and the first 16 digits of its hash ([decision 0031](decisions/0031-conflict-copies-are-files-of-their-own.md)) |
 | `deleted` | The path was deleted. The entry is a tombstone |
 | `incomplete` | This device can't see the path's current content: it's unreadable, an iCloud placeholder, on another volume mounted in the library, or ignored here. Its content fields mean nothing |
+| `ignored` | Set with `incomplete` when the sending device ignores the path. It's that device's own note, and other devices leave it out of account |
 | `parts` | For a package, the hashes of its files, in manifest order |
 | `exec` | The file is executable, judged by the owner's bit as Git does. Packages never are |
 | `mtime` | The version's modification time on the device that made it, in Unix nanoseconds; 0 if unknown |
@@ -207,6 +211,8 @@ A device never counts under a replica key that may already have been used. It st
 - Changing a file's content or executable bit makes a new version. Changing only its time doesn't, so a touch doesn't sync.
 - On a volume that folds case, a peer's rename of a file to another case of its name is followed as a rename when the peer had seen the version here, so it never makes a conflict copy ([decision 0028](decisions/0028-a-folding-volume-follows-changes-of-case.md)).
 - When two versions are concurrent and their content differs, both devices keep both. The winner stays at the path, and the other version goes to `<name>.synk-conflict-<first 8 hex digits of its hash><extension>`. The winner is the version modified later, then the one made by the device whose ID sorts last, then the smaller hash. The time only picks the winner; it never decides which version is newer.
+- A conflict copy is a file of its own, with a version of its own. If its name holds other content, such as a copy someone edited, it goes to the name with 16 digits of the hash, or with all 64. A name is cut to fit in 255 bytes. A copy made where an earlier one was deleted is newer than that delete ([decision 0031](decisions/0031-conflict-copies-are-files-of-their-own.md)).
+- A path that a device ignored and then stops ignoring, and doesn't have, isn't a delete: the device takes the peer's version again ([decision 0015](decisions/0015-selective-sync-is-per-device-ignore-patterns.md)).
 - When two concurrent versions differ only in the executable bit, the winner's bit is kept, and no copy is made.
 - An edit concurrent with a delete stays.
 - A device removes a folder only when it's empty, but for `.DS_Store`, `Thumbs.db`, and `._` files, which the global ignore patterns keep out of every library and which go with the folder. A folder that holds anything else stays, and the delete waits for the next sync: once the files in it are deleted, it goes. A file a device added to a folder a peer deleted brings the folder back on that peer.

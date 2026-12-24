@@ -628,7 +628,7 @@ func TestPairJoinAPI(t *testing.T) {
 	sess, err := pairing.NewSession()
 	must(t, err)
 	must(t, a.ArmPairing(sess.Code, sess.Token))
-	s := newServer(t, "Phone")
+	s, tablet := newServer(t, "Phone"), openNode(t, "Tablet")
 	other, err := pairing.NewSession()
 	must(t, err)
 	for name, c := range map[string]struct {
@@ -637,7 +637,8 @@ func TestPairJoinAPI(t *testing.T) {
 	}{
 		"a wrong token":           {joinBody{Addr: addr, Code: sess.Code, Token: other.Token}, http.StatusBadRequest},
 		"a malformed token":       {joinBody{Addr: addr, Code: sess.Code, Token: "x"}, http.StatusBadRequest},
-		"another fingerprint":     {joinBody{Addr: addr, Code: sess.Code, Token: sess.Token, Fingerprint: s.Node.Fingerprint()}, http.StatusBadRequest},
+		"another fingerprint":     {joinBody{Addr: addr, Code: sess.Code, Token: sess.Token, Fingerprint: tablet.Fingerprint()}, http.StatusBadGateway},
+		"its own fingerprint":     {joinBody{Addr: addr, Code: sess.Code, Token: sess.Token, Fingerprint: s.Node.Fingerprint()}, http.StatusBadRequest},
 		"a malformed fingerprint": {joinBody{Addr: addr, Code: sess.Code, Token: sess.Token, Fingerprint: "abc"}, http.StatusBadRequest},
 		"nothing at the address":  {joinBody{Addr: "127.0.0.1:1", Code: sess.Code, Token: sess.Token}, http.StatusBadGateway},
 	} {

@@ -17,9 +17,14 @@ var (
 	// device.
 	ErrNotPaired = errors.New("engine: not a paired device")
 	// ErrPairingRejected means pairing failed because of the offer: the
-	// code or token was wrong or used up, the offer expired, or the device
-	// that answered doesn't hold the offer's key.
+	// code or token was wrong or used up, or the offer expired. No other
+	// address will help.
 	ErrPairingRejected = errors.New("engine: pairing rejected")
+	// ErrOtherDevice means the device that answered doesn't hold the
+	// offer's key. The one that made the offer may answer at another of
+	// its addresses: a private address can be a different machine's on
+	// each network, or this device's own.
+	ErrOtherDevice = errors.New("engine: another device answered")
 	// ErrNotShared means a library doesn't sync with the device.
 	ErrNotShared = errors.New("engine: library not shared with this device")
 	// ErrPaused means a library is paused, so it doesn't sync.

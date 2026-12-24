@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BITS-Freeware/zSynk/internal/api"
+	"github.com/BITS-Freeware/zSynk/internal/config"
 	"github.com/BITS-Freeware/zSynk/internal/engine"
 )
 
@@ -155,7 +156,7 @@ func cmdVaultClear(args []string) error {
 	if t.daemon != nil {
 		c, err = t.daemon.ClearVault(*id, *days)
 	} else {
-		c.Removed, c.Bytes, err = t.node.ClearVault(*id, time.Now().Add(-time.Duration(*days)*24*time.Hour))
+		c.Removed, c.Bytes, err = t.node.ClearVault(*id, time.Now().Add(-config.Days(*days)))
 	}
 	if err != nil {
 		return err

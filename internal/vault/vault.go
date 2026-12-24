@@ -184,10 +184,11 @@ func (v *Vault) snapshot(folderID, rel, hash string, kind packages.Kind, reason 
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	now := time.Now().UTC()
-	final := filepath.Join(parent, now.Format(stampFormat))
-	for i := 1; exists(final); i++ {
-		final = filepath.Join(parent, fmt.Sprintf("%s-%d", now.Format(stampFormat), i))
+	stamp, err := nextStamp(parent, now)
+	if err != nil {
+		return nil, err
 	}
+	final := filepath.Join(parent, stamp.Format(stampFormat))
 	meta := &EntryMeta{FolderID: folderID, Path: rel, Hash: hash, Kind: string(kind), At: now, Reason: reason, Dir: final}
 	if err := writeMeta(tmp, meta); err != nil {
 		return nil, err
@@ -206,6 +207,22 @@ func (v *Vault) snapshot(folderID, rel, hash string, kind packages.Kind, reason 
 	syncDir(parent)
 	v.prune(parent)
 	return meta, nil
+}
+
+// nextStamp is the time that names a version of the path kept in parent,
+// taken now. Names order a path's versions, and retention goes by that
+// order, so it's after every version there: when the clock went back since
+// one was kept, the new version would otherwise count as the oldest, and
+// be the first one removed. Its metadata still says when it was taken.
+func nextStamp(parent string, now time.Time) (time.Time, error) {
+	names, err := versionNames(parent)
+	if err != nil || len(names) == 0 {
+		return now, err
+	}
+	if last, ok := stampOf(names[len(names)-1]); ok && !now.After(last) {
+		return last.Add(time.Nanosecond), nil
+	}
+	return now, nil
 }
 
 // mkTemp makes a directory for a snapshot to fill in parent, making parent
@@ -353,7 +370,9 @@ func versionNames(dir string) ([]string, error) {
 
 func sortNewestFirst(vs []Version) {
 	slices.SortFunc(vs, func(a, b Version) int {
-		return cmp.Or(b.At.Compare(a.At), strings.Compare(a.Path, b.Path), strings.Compare(b.ID, a.ID))
+		// IDs are times that keep a path's versions in the order they were
+		// kept, whatever the clock said (nextStamp).
+		return cmp.Or(strings.Compare(b.ID, a.ID), strings.Compare(a.Path, b.Path))
 	})
 }
 

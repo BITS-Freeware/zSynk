@@ -347,6 +347,11 @@ func writePart(dir *os.Root, f FilePart, open BlobOpen) error {
 	}
 	defer src.Close()
 	if size != f.Size {
+		// Reading it all tells damaged content, which the store then
+		// drops, from a manifest that's wrong.
+		if _, err := io.Copy(io.Discard, src); err != nil {
+			return err
+		}
 		return ErrManifestMismatch
 	}
 	out, err := dir.OpenFile(f.RelPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

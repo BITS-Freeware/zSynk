@@ -132,21 +132,10 @@ struct DevicesPane: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Add a Mac or iPhone")
                 .font(.title)
-            Text("On the other device, tap Add device and scan this code — or type it.")
+            Text("On the other device, open zSynk and scan this code or paste its link.")
                 .foregroundStyle(.secondary)
-            Text("That's the entire pairing process.")
-                .foregroundStyle(.secondary)
-            if let pair = model.pair {
-                Text(pair.code)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                Text("Token \(pair.token)")
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-            }
-            Button("Show a pairing code") {
-                Task { await model.offerPair() }
-            }
-            .buttonStyle(.borderedProminent)
+            PairPanel()
+                .frame(maxWidth: .infinity)
             if let s = model.status {
                 ForEach(s.peers) { p in
                     HStack {

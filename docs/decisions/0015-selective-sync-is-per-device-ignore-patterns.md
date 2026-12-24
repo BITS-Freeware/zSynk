@@ -36,6 +36,13 @@ Semantics, stated honestly rather than cleverly:
   entry. A pattern must never turn into a deletion for anyone: the peer's
   copy stays, and this device's own delete of an ignored path propagates
   neither.
+- That holds when the pattern goes away again. (Amended 2026-12-23: it
+  didn't. Someone who ignored a folder to take it off one device, deleted
+  it there, and later stopped ignoring it deleted it everywhere, because
+  the scan found it missing. The index now remembers that a path was
+  ignored until a scan finds it there again. Meanwhile it's not a delete,
+  and the peer's copy comes back. A file changed while it was ignored is
+  an edit of the version this device last knew.)
 - `EnableLibrary` keeps the patterns an update carries none of, so callers
   that don't know the field cannot un-ignore files.
 

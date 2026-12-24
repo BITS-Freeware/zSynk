@@ -46,7 +46,14 @@ const MaxMessageBytes = (1 << 20) + 64*1024
 var (
 	errOversized = errors.New("relay: message too large")
 	errProtocol  = errors.New("relay: protocol violation")
+	errPending   = errors.New("relay: too much data before the other device joined")
 )
+
+// MaxPendingBytes is how much a room keeps of what its first peer sends
+// before the second one joins, matching the hosted worker. The dialing
+// device sends its TLS hello as soon as it has joined, and nothing more
+// until it's answered.
+const MaxPendingBytes = 2 * MaxMessageBytes
 
 // closeWait bounds how long a device's Close waits for the relay to
 // answer its close frame.
@@ -218,7 +225,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c := &peerConn{conn: raw, r: bufrw.Reader, w: bufrw.Writer, server: true, idle: s.idle(), active: &rm.active}
+	c := &peerConn{conn: raw, r: bufrw.Reader, w: bufrw.Writer, server: true, idle: s.idle(), quiet: rm.quiet}
 	rm.servePeer(slot, c)
 }
 
@@ -237,45 +244,87 @@ type room struct {
 	srv  *Server
 	name string
 
-	mu      sync.Mutex
-	slots   [2]*peerConn
-	ready   [2]chan struct{} // closed when the slot holds a live peer
-	spliced chan struct{}    // closed when the splice has started
-	closed  bool
-	dead    chan struct{} // closed when the room tears down
-	timer   *time.Timer
+	mu     sync.Mutex
+	slots  [2]*peerConn
+	closed bool
+	timer  *time.Timer
 
-	// active is when either peer last sent a frame, in Unix nanoseconds.
-	// The idle limit counts the room: a sync streams one way for a long
-	// time while the other peer sends nothing.
+	// to holds what each slot's peer is sent.
+	to [2]lane
+
+	// live is true once both peers are here. active is when either last
+	// sent a frame, or the second one joined, in Unix nanoseconds. The
+	// idle limit counts the room: a sync streams one way for a long time
+	// while the other peer sends nothing.
+	live   atomic.Bool
 	active atomic.Int64
 }
 
-func newRoom(srv *Server, name string) *room {
-	rm := &room{
-		srv:     srv,
-		name:    name,
-		dead:    make(chan struct{}),
-		spliced: make(chan struct{}),
-		ready:   [2]chan struct{}{make(chan struct{}), make(chan struct{})},
+// lane carries the frames for one slot's peer. Until that peer is here, it
+// keeps them, up to MaxPendingBytes.
+type lane struct {
+	mu      sync.Mutex
+	peer    *peerConn
+	pending [][]byte
+	bytes   int
+}
+
+// send hands payload on, or keeps it for the peer that hasn't joined.
+func (l *lane) send(payload []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.peer != nil {
+		_, err := l.peer.Write(payload)
+		return err
 	}
-	rm.active.Store(time.Now().UnixNano())
+	if l.bytes+len(payload) > MaxPendingBytes {
+		return errPending
+	}
+	l.pending = append(l.pending, payload)
+	l.bytes += len(payload)
+	return nil
+}
+
+// open gives the lane its peer, and sends it what was kept, before
+// anything sent from now on.
+func (l *lane) open(c *peerConn) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.peer = c
+	pending := l.pending
+	l.pending, l.bytes = nil, 0
+	for _, payload := range pending {
+		if _, err := c.Write(payload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func newRoom(srv *Server, name string) *room {
+	rm := &room{srv: srv, name: name}
 	wait := srv.Wait
 	if wait <= 0 {
 		wait = RoomWait
 	}
 	rm.timer = time.AfterFunc(wait, func() {
+		// Checked under the lock that joining holds, so a peer that
+		// arrives at the same time sees a closed room or a running
+		// session, not a half-dead one.
 		rm.mu.Lock()
-		live := rm.readyClosedLocked(0) && rm.readyClosedLocked(1)
-		if live {
+		if rm.live.Load() {
 			rm.mu.Unlock()
-			return // both peers are here; the session is running
+			return
 		}
-		// Close under the lock so a peer that becomes ready at the same
-		// time sees rm.closed and gets 1001 instead of a half-dead room.
 		rm.closeLocked(1001, "no peer joined")
 	})
 	return rm
+}
+
+// quiet reports whether the room has carried nothing for d since both
+// peers joined. A peer that waits alone is the room's timer's to end.
+func (rm *room) quiet(d time.Duration) bool {
+	return rm.live.Load() && time.Since(time.Unix(0, rm.active.Load())) >= d
 }
 
 // ending reports whether the room's session is over: the room is closed,
@@ -319,8 +368,11 @@ func (rm *room) release(slot int) {
 	}
 }
 
-// servePeer runs one peer's end of the splice. It returns when the room
-// tears down.
+// servePeer runs one peer's end of the session: it forwards the peer's
+// frames to the other one until the peer leaves or the room ends, and ends
+// the room for both. It reads from the start, also while the peer is
+// alone, so a peer that gives up waiting frees the room at once instead of
+// leaving a dead end for the other to join.
 func (rm *room) servePeer(slot int, c *peerConn) {
 	rm.mu.Lock()
 	if rm.closed {
@@ -329,89 +381,46 @@ func (rm *room) servePeer(slot int, c *peerConn) {
 		return
 	}
 	rm.slots[slot] = c
-	close(rm.ready[slot])
-	rm.mu.Unlock()
-
-	// Wait for the other peer to be live, or the room to die.
-	select {
-	case <-rm.ready[1-slot]:
-	case <-rm.dead:
-		return
-	}
-
-	// Both peers are live. Exactly one of them runs the splice (which
-	// forwards both directions); the other waits for the room to die.
-	rm.mu.Lock()
-	if rm.timer != nil {
-		rm.timer.Stop()
-		rm.timer = nil
-	}
-	other := rm.slots[1-slot]
-	splicing := false
-	if other != nil {
-		select {
-		case <-rm.spliced:
-		default:
-			close(rm.spliced)
-			splicing = true
+	if other := rm.slots[1-slot]; other != nil && other.conn != nil {
+		rm.active.Store(time.Now().UnixNano())
+		rm.live.Store(true)
+		if rm.timer != nil {
+			rm.timer.Stop()
+			rm.timer = nil
 		}
 	}
 	rm.mu.Unlock()
-	if !splicing {
-		<-rm.dead
-		return
-	}
-	splice(rm, c, other)
-}
 
-// readyClosedLocked reports whether the given slot already holds a live
-// peer. Callers hold rm.mu.
-func (rm *room) readyClosedLocked(slot int) bool {
-	select {
-	case <-rm.ready[slot]:
-		return true
-	default:
-		return false
-	}
-}
-
-// splice forwards frames both ways until either end fails, then tears the
-// room down.
-func splice(rm *room, a, b *peerConn) {
-	// A buffer of MaxMessageBytes+1 keeps one message in one frame:
-	// peerConn.Read returns at most one frame's payload per call, and
-	// peerConn.Write wraps each Write in a frame. Each direction needs its
-	// own buffer; they run concurrently.
-	bufAB := make([]byte, MaxMessageBytes+1)
-	bufBA := make([]byte, MaxMessageBytes+1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, err := io.CopyBuffer(b, a, bufAB)
-		if err != nil {
-			log.Printf("relay: room %.8s…: forward: %v", rm.name, err)
+	err := rm.to[slot].open(c)
+	for err == nil {
+		var payload []byte
+		if payload, err = c.next(); err == nil {
+			rm.active.Store(time.Now().UnixNano())
+			err = rm.to[1-slot].send(payload)
 		}
-		// Tear down on EOF as well as error: a clean close on one end
-		// must end the session for the other, not leave it hanging.
-		rm.teardown(a, b)
-	}()
-	_, err := io.CopyBuffer(a, b, bufBA)
-	if err != nil {
+	}
+	if errors.Is(err, errPending) {
+		c.closePeer(1009, "too much data before the other device joined")
+	}
+	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 		log.Printf("relay: room %.8s…: forward: %v", rm.name, err)
 	}
-	// Tear down now so the other direction's blocked read fails and the
-	// goroutine above can exit.
-	rm.teardown(a, b)
-	<-done
+	rm.teardown(slot, c)
 }
 
-// teardown closes the room with the code the failing end was closed with,
-// so the other peer sees the same reason (1009 oversized, 1003 text, 1002
-// protocol, 1000 normal). It is idempotent.
-func (rm *room) teardown(a, b *peerConn) {
-	code, reason := a.closeInfo()
+// teardown closes the room with the code the peer in slot, whose end of
+// the session is over, was closed with, or else the other's, so both see
+// the same reason (1009 oversized, 1003 text, 1002 protocol, 1000 normal).
+// It is idempotent.
+func (rm *room) teardown(slot int, c *peerConn) {
+	code, reason := c.closeInfo()
 	if code == 0 {
-		code, reason = b.closeInfo()
+		rm.mu.Lock()
+		other := rm.slots[1-slot]
+		rm.mu.Unlock()
+		if other != nil {
+			code, reason = other.closeInfo()
+		}
 	}
 	if code == 0 {
 		code, reason = 1000, "session complete"
@@ -421,8 +430,8 @@ func (rm *room) teardown(a, b *peerConn) {
 
 // closeLocked tears the room down: both ends get a close frame and the
 // room leaves the server's table. Callers hold rm.mu, and it's released
-// on return. It is safe to call more than once: both directions of a
-// splice tear the room down.
+// on return. It is safe to call more than once: both peers' ends tear the
+// room down.
 func (rm *room) closeLocked(code int, reason string) {
 	if rm.closed {
 		rm.mu.Unlock()
@@ -436,7 +445,6 @@ func (rm *room) closeLocked(code int, reason string) {
 		rm.timer = nil
 	}
 	rm.mu.Unlock()
-	close(rm.dead)
 
 	for _, c := range slots {
 		if c != nil && c.conn != nil {
@@ -543,27 +551,50 @@ func readFrame(r io.Reader, mustMask bool) (frame, error) {
 	if !mustMask && masked {
 		return frame{}, fmt.Errorf("%w: server frame is masked", errProtocol)
 	}
-	var payload []byte
+	var key [4]byte
 	if masked {
-		var key [4]byte
 		if _, err := io.ReadFull(r, key[:]); err != nil {
 			return frame{}, err
 		}
-		payload = make([]byte, n)
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return frame{}, err
-		}
+	}
+	payload, err := readPayload(r, int(n))
+	if err != nil {
+		return frame{}, err
+	}
+	if masked {
 		for i := range payload {
 			payload[i] ^= key[i&3]
-		}
-	} else {
-		payload = make([]byte, n)
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return frame{}, err
 		}
 	}
 	f.payload = payload
 	return f, nil
+}
+
+// payloadStep is how much memory a frame gets before any of it arrives.
+const payloadStep = 32 << 10
+
+// readPayload reads n bytes from r. The memory it takes grows with what
+// has arrived, not with n, which the sender only claims: thousands of
+// connections that each announce a large frame and send nothing would
+// otherwise cost their sender nothing and the relay gigabytes.
+func readPayload(r io.Reader, n int) ([]byte, error) {
+	buf := make([]byte, 0, min(n, payloadStep))
+	for len(buf) < n {
+		if len(buf) == cap(buf) {
+			grown := make([]byte, len(buf), min(n, 2*cap(buf)))
+			copy(grown, buf)
+			buf = grown
+		}
+		got, err := io.ReadFull(r, buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+got]
+		if err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+	}
+	return buf, nil
 }
 
 // writeFrame writes one frame to w. sendMask: clients must mask their
@@ -646,10 +677,10 @@ type peerConn struct {
 	w      io.Writer
 	server bool
 	// idle, when set, bounds waiting: the connection is cut when its room
-	// has carried no frame for that long, or when the peer takes that long
-	// to accept one. active is the room's last frame.
-	idle   time.Duration
-	active *atomic.Int64
+	// has been quiet for that long, or when the peer takes that long to
+	// accept a frame.
+	idle  time.Duration
+	quiet func(time.Duration) bool
 
 	mu          sync.Mutex
 	closed      bool
@@ -675,9 +706,24 @@ func (c *peerConn) Read(p []byte) (int, error) {
 	c.reading.Lock()
 	defer c.reading.Unlock()
 	for len(c.pending) == 0 {
+		payload, err := c.next()
+		if err != nil {
+			return 0, err
+		}
+		c.pending = payload
+	}
+	n := copy(p, c.pending)
+	c.pending = c.pending[n:]
+	return n, nil
+}
+
+// next returns the next binary frame's payload, whole. Read describes what
+// it does with the others. One goroutine calls it at a time.
+func (c *peerConn) next() ([]byte, error) {
+	for {
 		if err := c.awaitFrame(); err != nil {
 			c.shutdown()
-			return 0, err
+			return nil, err
 		}
 		f, err := readFrame(c.r, c.server)
 		if err != nil {
@@ -689,14 +735,11 @@ func (c *peerConn) Read(p []byte) (int, error) {
 			default:
 				c.shutdown()
 			}
-			return 0, err
-		}
-		if c.active != nil {
-			c.active.Store(time.Now().UnixNano())
+			return nil, err
 		}
 		switch f.opcode {
 		case opBinary:
-			c.pending = f.payload
+			return f.payload, nil
 		case opPing:
 			_ = c.writeControl(opPong, f.payload)
 		case opPong, opContinuation:
@@ -712,18 +755,15 @@ func (c *peerConn) Read(p []byte) (int, error) {
 				reason = string(f.payload[2:])
 			}
 			c.closePeer(code, reason)
-			return 0, io.EOF
+			return nil, io.EOF
 		case opText:
 			c.closePeer(1003, "text frames carry no zSynk traffic")
-			return 0, errors.New("relay: text frame")
+			return nil, errors.New("relay: text frame")
 		default:
 			c.closePeer(1003, "unexpected opcode")
-			return 0, fmt.Errorf("relay: opcode %d", f.opcode)
+			return nil, fmt.Errorf("relay: opcode %d", f.opcode)
 		}
 	}
-	n := copy(p, c.pending)
-	c.pending = c.pending[n:]
-	return n, nil
 }
 
 // Write sends p as one binary frame.
@@ -825,7 +865,7 @@ func (c *peerConn) awaitFrame() error {
 		if !errors.As(err, &ne) || !ne.Timeout() {
 			return err
 		}
-		if c.active == nil || time.Since(time.Unix(0, c.active.Load())) >= c.idle {
+		if c.quiet == nil || c.quiet(c.idle) {
 			return err
 		}
 	}

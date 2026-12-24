@@ -67,6 +67,7 @@ func TestRejected(t *testing.T) {
 		&api.Error{Status: http.StatusBadRequest, Message: "token"}:  true,
 		&api.Error{Status: http.StatusConflict, Message: "conflict"}: true,
 		fmt.Errorf("%w: wrong token", engine.ErrPairingRejected):     true,
+		fmt.Errorf("%w: wrong key", engine.ErrOtherDevice):           false,
 		errors.New("dial tcp 192.168.1.5:7420: connection refused"):  false,
 	} {
 		if got := rejected(err); got != want {

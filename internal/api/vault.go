@@ -75,7 +75,7 @@ func (s *Server) clearVault(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "olderThanDays is required, 0 or more")
 		return
 	}
-	cutoff := time.Now().Add(-time.Duration(*body.OlderThanDays) * 24 * time.Hour)
+	cutoff := time.Now().Add(-config.Days(*body.OlderThanDays))
 	n, freed, err := s.Node.ClearVault(body.Library, cutoff)
 	if err != nil {
 		writeEngineError(w, err, http.StatusInternalServerError)
