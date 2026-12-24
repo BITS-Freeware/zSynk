@@ -54,7 +54,17 @@ var (
 	// out, so apply does too: content written there would vanish when the
 	// volume unmounts, and the next scan would read that as a delete.
 	ErrOtherVolume = errors.New("apply: a folder on the path is another volume on this device")
-	errJournal     = errors.New("apply: journal write failed")
+	// ErrFolderNotEmpty means a folder a peer deleted, or replaced with a
+	// file, still holds something here. A folder is only ever removed
+	// empty, so it stays, and the change waits for the next sync.
+	ErrFolderNotEmpty = errors.New("apply: the folder still holds files on this device")
+	// ErrFileOnPath means a folder on the way to a path is a file or
+	// package in this device's index. That happens when a file here
+	// replaced a folder that a peer added something to: the peer keeps its
+	// folder, which then becomes the newer version, and the path arrives
+	// once the folder is here. Until then it waits.
+	ErrFileOnPath = errors.New("apply: a folder on the path is a file or package here")
+	errJournal    = errors.New("apply: journal write failed")
 )
 
 type Env struct {
@@ -217,11 +227,11 @@ func (e *Env) Apply(ops []reconcile.Op, idx *reconcile.Index) (deferred []string
 		return nil, err
 	}
 	var errs []error
-	for _, op := range ordered(ops) {
+	for _, op := range ordered(ops, idx) {
 		err := e.applyOne(op, idx)
 		switch {
 		case err == nil:
-		case errors.Is(err, ErrChangedSinceScan):
+		case errors.Is(err, ErrChangedSinceScan), errors.Is(err, ErrFolderNotEmpty), errors.Is(err, ErrFileOnPath):
 			deferred = append(deferred, op.Path)
 		case errors.Is(err, errJournal):
 			return deferred, errors.Join(append(errs, err)...)
@@ -234,19 +244,35 @@ func (e *Env) Apply(ops []reconcile.Op, idx *reconcile.Index) (deferred []string
 
 // ordered puts new content first and deletes after it, so a batch that
 // stops partway never leaves a rename with the file only in the vault.
-func ordered(ops []reconcile.Op) []reconcile.Op {
-	phase := func(k reconcile.OpKind) int {
-		switch k {
+// Folders are deleted after what they held, the deepest first, and a
+// folder is replaced with a file or package last, once the deletes have
+// emptied it.
+func ordered(ops []reconcile.Op, idx *reconcile.Index) []reconcile.Op {
+	phase := func(op reconcile.Op) int {
+		switch op.Kind {
 		case reconcile.OpSet, reconcile.OpConflict:
+			if cur, live := liveEntry(idx, op.Path); live && cur.Kind == reconcile.KindDir && op.KindFile != reconcile.KindDir {
+				return 3
+			}
 			return 0
 		case reconcile.OpDelete:
+			if op.KindFile == reconcile.KindDir {
+				return 2
+			}
 			return 1
 		default:
-			return 2
+			return 4
 		}
 	}
 	out := append([]reconcile.Op(nil), ops...)
-	sort.SliceStable(out, func(i, j int) bool { return phase(out[i].Kind) < phase(out[j].Kind) })
+	sort.SliceStable(out, func(i, j int) bool {
+		pi, pj := phase(out[i]), phase(out[j])
+		if pi == 2 && pj == 2 {
+			// A path sorts after the folders above it.
+			return out[i].Path > out[j].Path
+		}
+		return pi < pj
+	})
 	return out
 }
 
@@ -317,6 +343,11 @@ func (e *Env) applyOne(op reconcile.Op, idx *reconcile.Index) error {
 	if err := safepath.Check(op.Path); err != nil {
 		return fmt.Errorf("apply: %q: %w", op.Path, err)
 	}
+	if op.Kind == reconcile.OpSet || op.Kind == reconcile.OpConflict {
+		if fileOnPath(idx, op.Path) {
+			return ErrFileOnPath
+		}
+	}
 	switch op.Kind {
 	case reconcile.OpMergeVector:
 		if ent, ok := idx.Entries[op.Path]; ok {
@@ -364,10 +395,10 @@ func (e *Env) applySetOrCollision(rel string, want target, op reconcile.Op, idx 
 	if err := e.checkParents(rel); err != nil {
 		return err
 	}
-	if _, live := liveEntry(idx, rel); !live {
+	if _, live := liveEntry(idx, rel); !live && want.kind != reconcile.KindDir {
 		if st, exists, err := e.lstat(rel); err == nil && exists {
 			if claim := e.claimedBy(rel, st, idx); claim != "" {
-				return e.applyConflictCopy(rel, want, op, idx)
+				return e.applyConflictCopy(rel, want, op, idx, "whose name is taken by another file on this device")
 			}
 		}
 	}
@@ -398,18 +429,18 @@ func (e *Env) claimedBy(rel string, st fs.FileInfo, idx *reconcile.Index) string
 	return ""
 }
 
-// applyConflictCopy stores want at the conflict name for rel, leaving the
-// file rel would have replaced in place. It is journaled like a set, and a
-// repeat of the same op finds the copy already there and does nothing.
-func (e *Env) applyConflictCopy(rel string, want target, op reconcile.Op, idx *reconcile.Index) error {
+// applyConflictCopy stores want at the conflict name for rel, leaving what
+// rel would have replaced in place; why says what that is. It is journaled
+// like a set, and a repeat of the same op finds the copy already there and
+// does nothing.
+func (e *Env) applyConflictCopy(rel string, want target, op reconcile.Op, idx *reconcile.Index, why string) error {
 	dst := reconcile.ConflictPath(rel, want.hash)
 	if ent, ok := liveEntry(idx, dst); ok && ent.Hash == want.hash && ent.Kind == want.kind {
 		return nil
 	}
 	tx := newTx()
 	stage := path.Join(e.stageRoot, tx)
-	if err := e.log(tx, journal.StatusStarted, "set", dst, want.hash,
-		"kept beside "+rel+", whose name is taken by another file on this device"); err != nil {
+	if err := e.log(tx, journal.StatusStarted, "set", dst, want.hash, "kept beside "+rel+", "+why); err != nil {
 		return err
 	}
 	if err := e.root.Mkdir(stage, 0o700); err != nil {
@@ -425,8 +456,7 @@ func (e *Env) applyConflictCopy(rel string, want target, op reconcile.Op, idx *r
 	if err := e.swap(dst, stage, want.kind == reconcile.KindPackage); err != nil {
 		return e.rollback(tx, "set", dst, stage, err)
 	}
-	if err := e.log(tx, journal.StatusCommitted, "set", dst, want.hash,
-		"the name is taken by another file on this device"); err != nil {
+	if err := e.log(tx, journal.StatusCommitted, "set", dst, want.hash, why); err != nil {
 		return err
 	}
 	_ = e.root.RemoveAll(stage)
@@ -458,6 +488,12 @@ func (e *Env) applySet(rel string, want target, op reconcile.Op, idx *reconcile.
 		e.record(idx, rel, want, cur.Parts, op)
 		return nil
 	}
+	if want.kind == reconcile.KindDir && !live {
+		return e.makeFolder(rel, want, op, idx)
+	}
+	if live && cur.Kind == reconcile.KindDir {
+		return e.replaceFolder(rel, want, op, idx)
+	}
 
 	tx := newTx()
 	stage := path.Join(e.stageRoot, tx)
@@ -488,7 +524,7 @@ func (e *Env) applySet(rel string, want target, op reconcile.Op, idx *reconcile.
 	if err := e.log(tx, journal.StatusPrepared, "set", rel, want.hash, ""); err != nil {
 		return err
 	}
-	if err := e.swap(rel, stage, exists && (st.IsDir() || want.kind == reconcile.KindPackage)); err != nil {
+	if err := e.swap(rel, stage, exists && (st.IsDir() || want.kind.IsFolder())); err != nil {
 		return e.rollback(tx, "set", rel, stage, err)
 	}
 	if want.kind == reconcile.KindPackage {
@@ -521,6 +557,16 @@ func (e *Env) applyDelete(op reconcile.Op, idx *reconcile.Index) error {
 	if !live {
 		return ErrChangedSinceScan
 	}
+	if cur.Kind == reconcile.KindDir {
+		if !st.IsDir() {
+			return ErrChangedSinceScan
+		}
+		if err := e.removeFolder(rel); err != nil {
+			return err
+		}
+		e.tombstone(idx, op, cur)
+		return nil
+	}
 	tx := newTx()
 	stage := path.Join(e.stageRoot, tx)
 	if err := e.log(tx, journal.StatusStarted, "delete", rel, cur.Hash, ""); err != nil {
@@ -548,7 +594,6 @@ func (e *Env) applyDelete(op reconcile.Op, idx *reconcile.Index) error {
 		return err
 	}
 	_ = e.root.RemoveAll(stage)
-	e.removeEmptyParents(rel)
 	e.tombstone(idx, op, cur)
 	return nil
 }
@@ -591,6 +636,9 @@ func (e *Env) unchanged(rel string, st fs.FileInfo, cur reconcile.Entry) (bool, 
 		defer f.Close()
 		h, _, err := atomicfile.HashReader(f)
 		return h == cur.Hash, err
+	case cur.Kind == reconcile.KindDir:
+		// A folder's entry records only that it's there.
+		return st.IsDir(), nil
 	case cur.Kind == reconcile.KindPackage && st.IsDir():
 		sub, err := e.root.OpenRoot(rel)
 		if err != nil {
@@ -654,8 +702,11 @@ func (e *Env) snapshot(rel string, st fs.FileInfo, hash, reason string) error {
 // stage writes the target content at dst inside staging. For a package it
 // returns the part hashes from the manifest.
 func (e *Env) stage(dst string, want target) ([]string, error) {
-	if want.kind == reconcile.KindPackage {
+	switch want.kind {
+	case reconcile.KindPackage:
 		return e.stagePackage(dst, want)
+	case reconcile.KindDir:
+		return nil, e.root.Mkdir(dst, 0o700)
 	}
 	src, n, err := e.Store.Open(want.hash)
 	if err != nil {
@@ -758,14 +809,126 @@ func (e *Env) rollback(tx, op, rel, stage string, cause error) error {
 	return cause
 }
 
-// removeEmptyParents removes directories left empty by a delete, up to but
-// not including the library root.
-func (e *Env) removeEmptyParents(rel string) {
-	for d := path.Dir(rel); d != "."; d = path.Dir(d) {
-		if e.root.Remove(d) != nil {
-			return
+// makeFolder makes the folder rel, which the index doesn't hold. A folder
+// already there, as one a file in this batch was written into, is the one
+// wanted. A file there is new since the scan, and is left alone. So is a
+// folder that is another spelling of a folder the index holds, on a volume
+// that folds case: rel isn't there under its own name.
+func (e *Env) makeFolder(rel string, want target, op reconcile.Op, idx *reconcile.Index) error {
+	st, exists, err := e.lstat(rel)
+	switch {
+	case err != nil:
+		return err
+	case exists && !st.IsDir():
+		return ErrChangedSinceScan
+	case exists:
+		if e.claimedBy(rel, st, idx) != "" {
+			return ErrChangedSinceScan
+		}
+	default:
+		if err := e.root.MkdirAll(rel, 0o700); err != nil {
+			return err
+		}
+		_ = packages.SyncDir(e.root, path.Dir(rel))
+	}
+	e.record(idx, rel, want, nil, op)
+	return nil
+}
+
+// replaceFolder puts want, a file or package, where the index holds the
+// folder rel. The folder is removed only if it's empty (see removeFolder).
+// One that still holds something stays, and want is kept beside it as a
+// conflict copy. The index then takes want's version at rel, so the next
+// scan, finding a folder there, records the folder as a newer version,
+// which peers follow: the folder, and everything in it, stays everywhere.
+func (e *Env) replaceFolder(rel string, want target, op reconcile.Op, idx *reconcile.Index) error {
+	st, exists, err := e.lstat(rel)
+	if err != nil {
+		return err
+	}
+	if !exists || !st.IsDir() {
+		return ErrChangedSinceScan
+	}
+	tx := newTx()
+	stage := path.Join(e.stageRoot, tx)
+	if err := e.log(tx, journal.StatusStarted, "set", rel, want.hash, "replacing a folder"); err != nil {
+		return err
+	}
+	if err := e.root.Mkdir(stage, 0o700); err != nil {
+		return e.rollback(tx, "set", rel, stage, err)
+	}
+	parts, err := e.stage(path.Join(stage, "new"), want)
+	if err != nil {
+		return e.rollback(tx, "set", rel, stage, err)
+	}
+	if err := e.log(tx, journal.StatusPrepared, "set", rel, want.hash, ""); err != nil {
+		return err
+	}
+	if err := e.removeFolder(rel); err != nil {
+		if err := e.rollback(tx, "set", rel, stage, err); !errors.Is(err, ErrFolderNotEmpty) {
+			return err
+		}
+		if err := e.applyConflictCopy(rel, want, op, idx, "a folder that still holds files on this device"); err != nil {
+			return err
+		}
+		idx.Entries[rel] = reconcile.Entry{Path: rel, Kind: want.kind, Hash: want.hash, Size: want.size, Vector: op.Vector, Parts: op.Parts, Meta: want.meta}
+		return nil
+	}
+	if err := e.swap(rel, stage, false); err != nil {
+		// The folder was empty; put it back as it was.
+		_ = e.root.Mkdir(rel, 0o700)
+		return e.rollback(tx, "set", rel, stage, err)
+	}
+	if want.kind == reconcile.KindPackage {
+		e.setTime(rel, want.meta)
+	}
+	if err := e.log(tx, journal.StatusCommitted, "set", rel, want.hash, ""); err != nil {
+		return err
+	}
+	_ = e.root.RemoveAll(stage)
+	e.record(idx, rel, want, parts, op)
+	return nil
+}
+
+// removeFolder removes the folder rel if it's empty, but for the files a
+// system leaves in folders, which zSynk never syncs (systemFile). Those go
+// with it, unsaved: they hold how a folder was last shown, not anything a
+// person made. Anything else keeps the folder, with ErrFolderNotEmpty. The
+// folder itself is removed with rmdir, which fails if anything is in it, so
+// a file written there meanwhile keeps it too.
+func (e *Env) removeFolder(rel string) error {
+	ents, err := fs.ReadDir(e.root.FS(), rel)
+	if err != nil {
+		return err
+	}
+	for _, d := range ents {
+		if !systemFile(d) {
+			return ErrFolderNotEmpty
 		}
 	}
+	for _, d := range ents {
+		_ = e.root.Remove(path.Join(rel, d.Name()))
+	}
+	if err := e.root.Remove(rel); err != nil {
+		if left, rerr := fs.ReadDir(e.root.FS(), rel); rerr == nil && len(left) > 0 {
+			return ErrFolderNotEmpty
+		}
+		return err
+	}
+	_ = packages.SyncDir(e.root, path.Dir(rel))
+	return nil
+}
+
+// systemFile reports whether d is a file a system leaves in folders on its
+// own and the global ignore patterns keep out of every library: Finder's
+// .DS_Store, Windows' Thumbs.db, and the AppleDouble files (._name) that
+// carry a file's attributes on volumes that can't.
+func systemFile(d fs.DirEntry) bool {
+	if !d.Type().IsRegular() {
+		return false
+	}
+	name := d.Name()
+	return name == ".DS_Store" || name == "Thumbs.db" || strings.HasPrefix(name, "._")
 }
 
 // setExec gives rel, a file that already has the target's content, the
@@ -917,6 +1080,17 @@ func (e *Env) lstat(rel string) (fs.FileInfo, bool, error) {
 func (e *Env) exists(rel string) bool {
 	_, ok, _ := e.lstat(rel)
 	return ok
+}
+
+// fileOnPath reports whether a folder on the way to rel is a file or a
+// package in idx.
+func fileOnPath(idx *reconcile.Index, rel string) bool {
+	for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+		if e, live := liveEntry(idx, d); live && e.Kind != reconcile.KindDir {
+			return true
+		}
+	}
+	return false
 }
 
 func liveEntry(idx *reconcile.Index, rel string) (reconcile.Entry, bool) {

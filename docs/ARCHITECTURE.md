@@ -22,13 +22,14 @@ zSynk is a local-first, paired-device sync system. There is no required cloud ac
 
 ## Data path
 
-1. **Scan** the library. Packages are one entry. `.icloud` files are incomplete, never tombstones. Ignore lists hide caches, not user notes.
+1. **Scan** the library. Packages are one entry, and every other folder is an entry of its own, so empty folders sync ([decision 0030](decisions/0030-folders-sync-as-paths-of-their-own.md)). `.icloud` files are incomplete, never tombstones. Ignore lists hide caches, not user notes.
 2. **Advance** the folder index. A tombstone is created only if a path was live in the last committed index and is confirmed gone. The index is used only on the folder its `.synk` marker binds it to, and only by the data folder that wrote it; otherwise the library stops, or starts a new history under a new replica key, so a missing folder never reads as deletes and a counter is never used twice ([decision 0019](decisions/0019-an-index-is-bound-to-its-folder-and-data-folder.md)).
 3. **Reconcile** with a peer’s index using version vectors, not clocks.
    - Remote dominates → take remote.
    - Local dominates → keep local.
    - Concurrent edits → deterministic winner at the original path plus a `.synk-conflict-<hash>` copy so both versions survive on both devices.
    - Concurrent delete vs edit → **the edit wins**.
+   - A folder is removed only once it's empty, and wins over a file at its path, since what it holds is named under it.
    - Too many deletes at once, from a scan here or from a peer → held until the user confirms or restores them ([decision 0021](decisions/0021-the-vault-keeps-last-copies-and-holds-incoming-mass-deletes.md)).
 4. **Fetch blobs** by SHA-256. Bytes that do not hash as claimed go to quarantine and are not written.
 5. **Apply** through a journal: start → snapshot old bytes → prepare staging → fsync → rename → commit. A crash during prepare rolls back; a crash after prepare finishes the rename. Each data folder stages in its own folder in the library's `.synk/staging`, and locks the library folder while it works there, so two data folders pointed at one folder never undo each other's work ([decision 0027](decisions/0027-one-data-folder-works-in-a-library-folder-at-a-time.md)). The vault's limits are the user's to set, and no limit removes a file's last copy.

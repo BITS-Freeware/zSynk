@@ -237,6 +237,9 @@ func (s *scanner) visit(abs string, d fs.DirEntry, err error) error {
 			s.pkg(abs, rel)
 			return fs.SkipDir
 		}
+		// A folder is synced as a path of its own, so an empty one reaches
+		// peers, and one emptied there stays here.
+		s.add(reconcile.ScanItem{Path: rel, Kind: reconcile.KindDir})
 		return nil
 	}
 	switch {

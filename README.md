@@ -36,6 +36,7 @@ zSynk is pre-release. The engine passes its test suite, including reproductions 
 | Pairing and peer transport | Tested: mutual TLS 1.3 with pinned Ed25519 keys ([protocol](docs/PROTOCOL.md)) |
 | App catalog and discovery | Present |
 | Folder watch and peer catch-up | Present |
+| Folders | Present: empty folders sync, and a device removes a folder only once it's empty ([decision 0030](docs/decisions/0030-folders-sync-as-paths-of-their-own.md)) |
 | `synk` CLI and loopback API | Present; the API needs a bearer token and rejects browsers |
 | Kept versions and restore | Present (`synk versions`, `synk restore`, and each library's History in the Mac app) |
 | macOS SwiftUI app | Built and tested in CI against two real daemons; release signing machinery ready. Screens for history and restore, unpairing, the relay, ignore patterns, history limits, and encryption are new and not yet checked on a Mac |

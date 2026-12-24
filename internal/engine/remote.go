@@ -2,8 +2,10 @@ package engine
 
 import (
 	"fmt"
+	"path"
 
 	"github.com/BITS-Freeware/zSynk/internal/blob"
+	"github.com/BITS-Freeware/zSynk/internal/packages"
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 	"github.com/BITS-Freeware/zSynk/internal/safepath"
 	"github.com/BITS-Freeware/zSynk/internal/vector"
@@ -58,7 +60,7 @@ func checkRemoteEntry(key string, e *reconcile.Entry) error {
 	if err := safepath.Check(e.Path); err != nil {
 		return err
 	}
-	if e.Kind != reconcile.KindFile && e.Kind != reconcile.KindPackage {
+	if e.Kind != reconcile.KindFile && e.Kind != reconcile.KindPackage && e.Kind != reconcile.KindDir {
 		return fmt.Errorf("unsupported kind %q", e.Kind)
 	}
 	if err := checkVector(e.Vector); err != nil {
@@ -66,6 +68,9 @@ func checkRemoteEntry(key string, e *reconcile.Entry) error {
 	}
 	if len(e.By) > maxDeviceIDLen {
 		return fmt.Errorf("invalid device ID")
+	}
+	if e.Kind == reconcile.KindDir {
+		return checkRemoteFolder(e)
 	}
 	if e.Kind == reconcile.KindPackage {
 		e.Exec = false
@@ -96,6 +101,19 @@ func checkRemoteEntry(key string, e *reconcile.Entry) error {
 		if err := blob.ValidateHash(p); err != nil {
 			return fmt.Errorf("part: %w", err)
 		}
+	}
+	return nil
+}
+
+// checkRemoteFolder checks a folder entry: a path with no content, and
+// not one this device would read as a package, which the scan here would
+// record as one.
+func checkRemoteFolder(e *reconcile.Entry) error {
+	if e.Hash != "" || e.Size != 0 || len(e.Parts) > 0 || e.Exec {
+		return fmt.Errorf("a folder has no content")
+	}
+	if packages.IsPackageName(path.Base(e.Path)) {
+		return fmt.Errorf("a folder named as a package")
 	}
 	return nil
 }

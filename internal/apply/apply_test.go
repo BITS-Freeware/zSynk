@@ -223,8 +223,9 @@ func TestApplySetAndDelete(t *testing.T) {
 	if f.exists("notes/a.md") {
 		t.Fatal("not deleted")
 	}
-	if f.exists("notes") {
-		t.Fatal("the folder the delete emptied was left behind")
+	// The folder is a path of its own; emptying it doesn't remove it.
+	if !f.exists("notes") {
+		t.Fatal("the delete removed the folder it emptied")
 	}
 	if e := f.idx.Entries["notes/a.md"]; !e.Deleted || e.Hash == "" {
 		t.Fatalf("tombstone %+v", e)
@@ -514,8 +515,8 @@ func TestApplyPackages(t *testing.T) {
 		f := newFixture(t)
 		f.pkg("Talks/Doc.pages", oldPkg)
 		f.apply(del("Talks/Doc.pages"))
-		if f.exists("Talks") {
-			t.Fatal("package or its emptied folder left behind")
+		if f.exists("Talks/Doc.pages") || !f.exists("Talks") {
+			t.Fatal("the package was left behind, or the folder it was in removed")
 		}
 		if got := tree(t, f.snapshot("Talks/Doc.pages")); !maps.Equal(got, oldPkg) {
 			t.Fatalf("snapshot %v", got)

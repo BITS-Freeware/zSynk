@@ -945,7 +945,7 @@ func (n *Node) Status() Status {
 				switch {
 				case e.Deleted:
 					ls.Deleted++
-				case !e.Incomplete:
+				case !e.Incomplete && e.Kind != reconcile.KindDir:
 					ls.Files++
 				}
 			}

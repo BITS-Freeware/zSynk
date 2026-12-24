@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 	"github.com/BITS-Freeware/zSynk/internal/vector"
@@ -51,11 +52,11 @@ func (n *Node) brakeIncomingLocked(id string, local, remote *reconcile.Index, op
 	}
 	var lossy []reconcile.Op
 	for _, op := range ops {
-		if op.Kind == reconcile.OpDelete && !kept[op.Hash] {
+		if op.Kind == reconcile.OpDelete && op.KindFile != reconcile.KindDir && !kept[op.Hash] {
 			lossy = append(lossy, op)
 		}
 	}
-	if !tooManyDeletes(len(lossy), liveEntries(local)) {
+	if !tooManyDeletes(len(lossy), liveFiles(local)) {
 		n.setHeldInLocked(id, remote.DeviceID, nil)
 		return ops
 	}
@@ -65,8 +66,26 @@ func (n *Node) brakeIncomingLocked(id string, local, remote *reconcile.Index, op
 		held[op.Path] = true
 	}
 	return slices.DeleteFunc(ops, func(op reconcile.Op) bool {
-		return op.Kind == reconcile.OpDelete && held[op.Path]
+		return op.Kind == reconcile.OpDelete && held[op.Path] || replacesHeldFolder(op, local, held)
 	})
+}
+
+// replacesHeldFolder reports whether op would replace a folder here that
+// holds deletes the brake is holding. It waits with them: replacing the
+// folder needs it empty, and until they're confirmed, it isn't.
+func replacesHeldFolder(op reconcile.Op, local *reconcile.Index, held map[string]bool) bool {
+	if op.Kind != reconcile.OpSet || op.KindFile == reconcile.KindDir {
+		return false
+	}
+	if e, ok := local.Entries[op.Path]; !ok || e.Deleted || e.Kind != reconcile.KindDir {
+		return false
+	}
+	for p := range held {
+		if strings.HasPrefix(p, op.Path+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // setHeldInLocked records the deletes held from device in library id,

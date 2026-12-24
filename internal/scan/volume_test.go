@@ -86,8 +86,8 @@ func TestScanStaysOnTheLibrarysVolume(t *testing.T) {
 		mounted := false
 		fakeVolume(t, "Archive", func() bool { return mounted })
 		_, idx := scanned(t, root, nil)
-		if len(idx.Entries) != 4 {
-			t.Fatalf("indexed %d paths; want 4", len(idx.Entries))
+		if len(idx.Entries) != 5 || idx.Entries["Archive"].Kind != reconcile.KindDir {
+			t.Fatalf("indexed %v; want a.md, the Archive folder, and its 3 files", reconcile.SortedPaths(idx))
 		}
 		mounted = true
 		empty(t, root)

@@ -322,8 +322,8 @@ func (n *Node) bindLocked(lib *config.Library) (*reconcile.Index, error) {
 	}
 	idx, b := n.indexes[lib.ID], n.binds[lib.ID]
 	if !marked && idx != nil && liveEntries(idx) == 0 {
-		// A library with no files here: scanning any folder as it reads
-		// nothing as deleted.
+		// A library with no files or folders here: scanning any folder as
+		// it reads nothing as deleted.
 		if b.Root == "" {
 			b.Root = randomHex(16)
 		}
