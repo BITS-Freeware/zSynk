@@ -491,6 +491,9 @@ const (
 	opPong         = 0xa
 )
 
+// maxControlBytes is the most a close, ping, or pong frame may carry.
+const maxControlBytes = 125
+
 // frame is one decoded WebSocket frame.
 type frame struct {
 	opcode  int
@@ -528,6 +531,10 @@ func readFrame(r io.Reader, mustMask bool) (frame, error) {
 	}
 	if n > MaxMessageBytes {
 		return frame{}, fmt.Errorf("%w: frame of %d bytes, more than the %d allowed", errOversized, n, MaxMessageBytes)
+	}
+	if f.opcode&0x8 != 0 && n > maxControlBytes {
+		// RFC 6455 §5.5: a control frame carries at most 125 bytes.
+		return frame{}, fmt.Errorf("%w: control frame of %d bytes", errProtocol, n)
 	}
 	masked := head[1]&0x80 != 0
 	if mustMask && !masked {

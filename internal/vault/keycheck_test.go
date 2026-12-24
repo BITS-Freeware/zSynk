@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -95,4 +96,22 @@ func TestKeycheckRecordsItsParameters(t *testing.T) {
 	if _, err := KeyForPassphrase(root, "correct horse"); err == nil {
 		t.Fatal("a keycheck asking for 1 TiB of memory was used")
 	}
+}
+
+// Spaces at either end of a passphrase don't count, wherever it's typed:
+// the vault, not each caller, trims them, so a passphrase set one way
+// opens the vault from every other (the audit's S6).
+func TestPassphrasesIgnoreSpacesAtTheEnds(t *testing.T) {
+	v, err := Open(t.TempDir(), nil)
+	must(t, err)
+	must(t, v.EnableEncryption("  correct horse \n"))
+	for _, p := range []string{"correct horse", " correct horse", "correct horse\t"} {
+		if _, err := KeyForPassphrase(v.Root, p); err != nil {
+			t.Fatalf("%q: %v", p, err)
+		}
+	}
+	if _, err := KeyForPassphrase(v.Root, "correct  horse"); !errors.Is(err, ErrVaultLocked) {
+		t.Fatalf("a passphrase that differs inside opened the vault: %v", err)
+	}
+	must(t, v.DisableEncryption("correct horse "))
 }

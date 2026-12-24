@@ -57,6 +57,12 @@ func RoomName(secret string, myID, peerID, topic string) string {
 // does not wait for the second peer; the Synk handshake over the returned
 // conn has its own deadline.
 //
+// clientTLS is the TLS a wss relay is dialed with; tests trust their own
+// certificate through it.
+var clientTLS = func(serverName string) *tls.Config {
+	return &tls.Config{ServerName: serverName}
+}
+
 // ValidateRelayURL checks that a relay URL is one Synk can dial: a ws or
 // wss URL with a host. It is the single spelling both the config API (so a
 // bad URL is rejected when it is saved) and Dial use.
@@ -88,8 +94,11 @@ func Dial(relayURL, addr, secret string, myID, peerID, topic string, timeout tim
 		return nil, err
 	}
 	u, _ := url.Parse(relayURL)
+	// The parsed scheme, which url.Parse lowercases, decides TLS, as it
+	// decided validity: "WSS://" is a wss URL.
+	secure := u.Scheme == "wss"
 	u.Scheme = "http"
-	if strings.HasPrefix(relayURL, "wss") {
+	if secure {
 		u.Scheme = "https"
 	}
 	u.Path = "/v1/rooms/" + room
@@ -98,7 +107,7 @@ func Dial(relayURL, addr, secret string, myID, peerID, topic string, timeout tim
 
 	host := u.Host
 	if u.Port() == "" {
-		if strings.HasPrefix(relayURL, "wss") {
+		if secure {
 			host += ":443"
 		} else {
 			host += ":80"
@@ -110,8 +119,8 @@ func Dial(relayURL, addr, secret string, myID, peerID, topic string, timeout tim
 	if err != nil {
 		return nil, fmt.Errorf("relay: dial %s: %w", host, err)
 	}
-	if strings.HasPrefix(relayURL, "wss") {
-		raw = tls.Client(raw, &tls.Config{ServerName: u.Hostname()})
+	if secure {
+		raw = tls.Client(raw, clientTLS(u.Hostname()))
 	}
 
 	br := bufio.NewReader(raw)

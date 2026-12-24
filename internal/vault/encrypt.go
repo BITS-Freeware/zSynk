@@ -4,7 +4,6 @@
 package vault
 
 import (
-	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
@@ -394,8 +393,9 @@ func plainSizeOf(p string) (int64, error) {
 	return n, err
 }
 
-// sealedPlainLength reads the plaintext length from a sealed envelope's
-// header without opening it, and says whether the file is one.
+// sealedPlainLength returns how many plaintext bytes a sealed envelope
+// holds without opening it, counted from its size rather than read from
+// its header (see plainLength), and says whether the file is one.
 func sealedPlainLength(p string) (int64, bool) {
 	f, err := os.Open(p)
 	if err != nil {
@@ -409,5 +409,9 @@ func sealedPlainLength(p string) (int64, bool) {
 	if string(head[:len(envelopeMagic)]) != envelopeMagic {
 		return 0, false
 	}
-	return int64(binary.BigEndian.Uint64(head[len(envelopeMagic)+32:])), true
+	info, err := f.Stat()
+	if err != nil {
+		return 0, false
+	}
+	return plainLength(info.Size() - int64(len(head)))
 }

@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -92,12 +93,7 @@ final class SynkModel: NSObject, ObservableObject {
             error = nil
             // Show onboarding if there are no libraries
             showOnboarding = status?.libraries.isEmpty ?? true
-            // Check login item status
-            do {
-                loginEnabled = try await client.getLogin()
-            } catch {
-                loginEnabled = false
-            }
+            loginEnabled = SMAppService.mainApp.status == .enabled
         } catch {
             daemonUp = false
             self.error = error.localizedDescription
@@ -211,19 +207,26 @@ final class SynkModel: NSObject, ObservableObject {
         }
     }
 
+    /// Registers the app, which runs the engine, to open at login, or
+    /// stops it. The app registers itself with the system; the daemon has
+    /// no login item of its own (the audit's A6).
     func toggleLogin(_ enable: Bool) {
-        Task {
-            do {
-                if enable {
-                    _ = try await client?.enableLogin()
-                } else {
-                    _ = try await client?.disableLogin()
-                }
-                await refresh()
-            } catch {
-                self.error = error.localizedDescription
+        let app = SMAppService.mainApp
+        do {
+            if enable {
+                try app.register()
+            } else {
+                try app.unregister()
             }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
         }
+        if app.status == .requiresApproval {
+            error = "Allow zSynk under Login Items in System Settings to open it at login."
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        loginEnabled = app.status == .enabled
     }
 
     // MARK: - Bonjour Discovery

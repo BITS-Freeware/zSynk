@@ -86,7 +86,7 @@ func (n *Node) acceptPeers(ln net.Listener) {
 		go func() {
 			defer gate.leave(host)
 			defer c.Close()
-			_ = n.handleConn(c, false)
+			_ = n.handleConn(c, nil)
 		}()
 	}
 }
@@ -133,10 +133,12 @@ func (g *connGate) leave(host netip.Addr) {
 
 // handleConn serves one connection from another device: pairing with this
 // device's offer, or, for a paired device, a sync session for one library.
-// A connection through the relay (viaRelay) never becomes the peer's
-// address, since the relay's address is not an address the peer can be
-// dialed on (decision 0013).
-func (n *Node) handleConn(raw net.Conn, viaRelay bool) error {
+// A connection through the relay answers the device whose relay room it
+// is, relayPeer, and nothing else: no pairing, and no other device's
+// session. It never becomes the peer's address, since the relay's address
+// is not an address the peer can be dialed on (decision 0013).
+func (n *Node) handleConn(raw net.Conn, relayPeer *config.Peer) error {
+	viaRelay := relayPeer != nil
 	deadline := handshakeTimeout
 	if viaRelay {
 		deadline = relayAnswerTimeout
@@ -157,11 +159,19 @@ func (n *Node) handleConn(raw net.Conn, viaRelay bool) error {
 	}
 	switch msg.Kind {
 	case transport.KindPairJoin:
+		if viaRelay {
+			// A relay room belongs to two paired devices; an offer is
+			// taken only on a direct connection to an address it names.
+			return refuse(c, "pairing goes over a direct connection, not the relay")
+		}
 		return n.handlePairJoin(c, pub, msg)
 	case transport.KindHello:
 		p, ok := n.peerByKey(pub)
 		if !ok {
 			return refuse(c, "unknown device; pair first")
+		}
+		if viaRelay && p.DeviceID != relayPeer.DeviceID {
+			return refuse(c, "this relay room belongs to another device")
 		}
 		return n.handleHello(active{c, n.idleTimeout}, p, msg, viaRelay)
 	default:
@@ -594,6 +604,12 @@ func (n *Node) JoinPeer(addr, code, token, fingerprint string) error {
 		return err
 	}
 	defer c.Close()
+	return n.joinOn(c, addr, code, token)
+}
+
+// joinOn asks the device on c, reached at addr, to pair with the offer
+// code and token name.
+func (n *Node) joinOn(c *tls.Conn, addr, code, token string) error {
 	_ = c.SetDeadline(time.Now().Add(handshakeTimeout))
 	cs := c.ConnectionState()
 	pub, err := transport.PeerKey(cs)

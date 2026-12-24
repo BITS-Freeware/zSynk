@@ -427,7 +427,7 @@ func (n *Node) relaySync(p config.Peer, relayAddr, folderID string) error {
 	// The answer's deadline must cover the other device's wait in the
 	// room before the splice forms.
 	_ = conn.SetDeadline(time.Now().Add(relayAnswerTimeout))
-	return n.handleConn(conn, true)
+	return n.handleConn(conn, &p)
 }
 
 // relayConn joins the pair's relay room for the library and returns the
