@@ -514,27 +514,27 @@ func (n *Node) recvBlobs(r io.Reader, wants []wantEntry, remote *reconcile.Index
 // recvBlob reads one blob's remaining bytes and stores it once the whole
 // of it, the staged prefix included, hashes to hash.
 func (n *Node) recvBlob(hash string, size, off int64, content io.Reader) error {
-	if off > 0 && off != n.Store.PartialSize(hash) {
-		// The staged content isn't the prefix we asked to continue;
-		// leave the arriving bytes unstored, so the next sync asks again.
-		p, err := n.Store.Resume(hash)
-		if err == nil {
-			_ = p.Discard()
-		}
-		_, err = io.CopyN(io.Discard, content, size)
-		return err
-	}
 	p, err := n.Store.Resume(hash)
 	if err != nil {
 		if errors.Is(err, blob.ErrBusy) {
-			// Another transfer is staging this content; leave what
-			// arrives unstored, so the next sync asks for it again.
+			// Another transfer is staging this content, or just stored
+			// it; leave what arrives unstored, so the next sync asks for
+			// it again if it's still missing.
 			_, err = io.CopyN(io.Discard, content, size)
 			return err
 		}
 		return err
 	}
 	defer p.Close()
+	if off > 0 && p.Size() != off {
+		// The staged content isn't the prefix we asked to continue, which
+		// another transfer may have changed since we asked; leave the
+		// arriving bytes unstored, so the next sync asks again. Checked
+		// under the lock, so the staged content can't change after.
+		_ = p.Discard()
+		_, err = io.CopyN(io.Discard, content, size)
+		return err
+	}
 	if off == 0 && p.Size() > 0 {
 		// What an earlier transfer staged isn't a prefix this transfer
 		// continues; it starts over.

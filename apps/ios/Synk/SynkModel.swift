@@ -1,7 +1,8 @@
 // The model owns the embedded engine and everything the UI reads:
 // status, the catalog, the libraries, pairing, and the File Provider
-// domain. All engine calls hop through the main actor; the engine
-// itself runs on its own threads (decision 0008).
+// domain. The model lives on the main actor, but every engine call runs
+// off it: a call blocks until it finishes, and a sync can take minutes
+// (decision 0008, the audit's A4).
 
 import Foundation
 import FileProvider
@@ -20,7 +21,10 @@ final class SynkModel: ObservableObject {
     /// Whether the system has the File Provider domain, and whether it's being registered.
     private var domainRegistered = false, registeringDomain = false
 
-    private var engine: MobileSynk?
+    private var engine: Engine?
+    /// The engine being opened, so two callers that both find it closed
+    /// open it once.
+    private var opening: Task<Void, Never>?
     /// Background tasks and the flush-on-backgrounding pass hand their
     /// work to the model through this holder (decision 0014).
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -50,9 +54,9 @@ final class SynkModel: ObservableObject {
     /// handler cancels this work, and the pass ends at the next
     /// opportunity after that.
     func runBackgroundPass() async -> Bool {
-        guard let engine else { return false }
+        guard engine != nil else { return false }
         do {
-            try engine.syncNow()
+            try await call { try $0.syncNow() }
         } catch {
             self.error = error.localizedDescription
             return false
@@ -71,7 +75,7 @@ final class SynkModel: ObservableObject {
             Task { @MainActor in self?.endBackgroundFlush() }
         }
         Task {
-            if let engine { try? engine.syncNow() }
+            _ = try? await call { try $0.syncNow() }
             await refresh()
             endBackgroundFlush()
         }
@@ -84,30 +88,64 @@ final class SynkModel: ObservableObject {
         UIApplication.shared.endBackgroundTask(id)
     }
 
-    /// Opens the embedded node and keeps the status fresh. The engine
-    /// runs on background threads; every call hops through a task.
+    /// Opens the embedded node, once, and keeps the status fresh.
     func start() async {
+        if let opening {
+            await opening.value
+            return
+        }
+        guard engine == nil else { return }
+        let task = Task { await openEngine() }
+        opening = task
+        await task.value
+        opening = nil
+    }
+
+    private func openEngine() async {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            var openError: NSError?
-            engine = MobileOpen(dir.path, UIDevice.current.name, &openError)
-            if let openError {
-                error = openError.localizedDescription
-                return
-            }
-            await loadCatalog()
-            await refresh()
-            registerFileProviderDomain()
-            startWatchingLibraries()
         } catch {
             self.error = String(describing: error)
+            return
         }
+        let path = dir.path
+        let name = UIDevice.current.name
+        // Opening reads every index, so it runs off the main actor too.
+        let opened = await Task.detached(priority: .userInitiated) { () -> Result<Engine, Error> in
+            var openError: NSError?
+            let synk = MobileOpen(path, name, &openError)
+            if let openError {
+                return .failure(openError)
+            }
+            guard let synk else {
+                return .failure(SynkModelError.notRunning)
+            }
+            return .success(Engine(synk))
+        }.value
+        switch opened {
+        case .success(let opened):
+            engine = opened
+        case .failure(let openError):
+            error = openError.localizedDescription
+            return
+        }
+        await loadCatalog()
+        await refresh()
+        registerFileProviderDomain()
+        startWatchingLibraries()
+    }
+
+    /// Runs body with the engine off the main actor and returns its result
+    /// here. The Go side is safe to call from any thread.
+    private func call<T: Sendable>(_ body: @escaping @Sendable (MobileSynk) throws -> T) async throws -> T {
+        guard let engine else { throw SynkModelError.notRunning }
+        return try await Task.detached(priority: .userInitiated) { try body(engine.synk) }.value
     }
 
     func refresh() async {
-        guard let engine else { return }
+        guard engine != nil else { return }
         do {
-            status = try decodeBridge(engine.status())
+            status = try decodeBridge(await call { $0.status() })
         } catch {
             self.error = String(describing: error)
         }
@@ -183,9 +221,9 @@ final class SynkModel: ObservableObject {
 
     /// Loads the catalog and keeps the presets that work on iOS.
     func loadCatalog() async {
-        guard let engine else { return }
+        guard engine != nil else { return }
         do {
-            let all: [Preset] = try decodeBridge(engine.catalog())
+            let all: [Preset] = try decodeBridge(await call { $0.catalog() })
             catalog = all.filter { preset in
                 preset.platforms?.contains("ios") ?? false
             }
@@ -199,12 +237,13 @@ final class SynkModel: ObservableObject {
     /// On My iPhone → Synk → Obsidian, and the same app preset syncs
     /// with the Mac by ID.
     func addLibrary(_ preset: Preset) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
         do {
             let folder = documents.appendingPathComponent(preset.name, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let library: SynkLibrary = try decodeBridge(engine.addLibrary(preset.id, label: "", path: folder.path))
-            _ = library
+            let id = preset.id
+            let path = folder.path
+            let _: SynkLibrary = try decodeBridge(await call { $0.addLibrary(id, label: "", path: path) })
             libraryMessage = "Added \(preset.name). Pick the devices it syncs with on its page."
             await refresh()
         } catch {
@@ -220,14 +259,15 @@ final class SynkModel: ObservableObject {
 
     /// Turns syncing a library with one device on or off.
     func setSyncs(_ library: LibraryState, with peer: SynkPeer, _ on: Bool) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
         var devices = library.devices.map(\.deviceId).filter { $0 != peer.deviceId }
         if on {
             devices.append(peer.deviceId)
         }
         do {
             let list = try bridgeList(devices)
-            let _: SynkLibrary = try decodeBridge(engine.setLibraryDevices(library.id, devices: list))
+            let id = library.id
+            let _: SynkLibrary = try decodeBridge(await call { $0.setLibraryDevices(id, devices: list) })
             await refresh()
         } catch {
             libraryMessage = "Changing its devices failed: \(error.localizedDescription)"
@@ -235,9 +275,10 @@ final class SynkModel: ObservableObject {
     }
 
     func pauseLibrary(_ library: LibraryState) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = library.id
         do {
-            try engine.pauseLibrary(library.id)
+            try await call { try $0.pauseLibrary(id) }
             await refresh()
         } catch {
             libraryMessage = "Pausing failed: \(error.localizedDescription)"
@@ -245,9 +286,10 @@ final class SynkModel: ObservableObject {
     }
 
     func resumeLibrary(_ library: LibraryState) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = library.id
         do {
-            try engine.resumeLibrary(library.id)
+            try await call { try $0.resumeLibrary(id) }
             await refresh()
         } catch {
             libraryMessage = "Resuming failed: \(error.localizedDescription)"
@@ -257,9 +299,10 @@ final class SynkModel: ObservableObject {
     /// Forgets the library. The engine keeps the files, versions, and
     /// index (decision 0005), so adding the preset again resumes.
     func removeLibrary(_ library: LibraryState) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = library.id
         do {
-            try engine.removeLibrary(library.id)
+            try await call { try $0.removeLibrary(id) }
             await refresh()
         } catch {
             libraryMessage = "Removing failed: \(error.localizedDescription)"
@@ -267,9 +310,9 @@ final class SynkModel: ObservableObject {
     }
 
     func syncNow() async {
-        guard let engine else { return }
+        guard engine != nil else { return }
         do {
-            try engine.syncNow()
+            try await call { try $0.syncNow() }
             libraryMessage = "Synced."
             await refresh()
         } catch {
@@ -278,9 +321,9 @@ final class SynkModel: ObservableObject {
     }
 
     func pairWithLink(_ link: String) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
         do {
-            try engine.pair(withMac: link)
+            try await call { try $0.pair(withMac: link) }
             pairMessage = "Paired."
             await refresh()
         } catch {
@@ -293,10 +336,11 @@ final class SynkModel: ObservableObject {
     /// Carries out the held deletes the user was shown. The engine refuses
     /// if what it holds changed since, so nothing unseen is deleted.
     func confirmDeletes(_ library: LibraryState, shown: [String]) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = library.id
         do {
             let seen = try bridgeList(shown)
-            let done: HeldPaths = try decodeBridge(engine.confirmDeletes(library.id, seen: seen))
+            let done: HeldPaths = try decodeBridge(await call { $0.confirmDeletes(id, seen: seen) })
             libraryMessage = "Deleted \(done.paths.count) files."
             await refresh()
         } catch {
@@ -307,9 +351,10 @@ final class SynkModel: ObservableObject {
     /// Keeps the files whose deletes are held: they stay here, and go back
     /// to the devices that deleted them at the next sync.
     func restoreDeletes(_ library: LibraryState) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = library.id
         do {
-            let kept: RestoredDeletes = try decodeBridge(engine.restoreDeletes(library.id))
+            let kept: RestoredDeletes = try decodeBridge(await call { $0.restoreDeletes(id) })
             libraryMessage = kept.warning ?? "Kept \(kept.paths.count) files."
             await refresh()
         } catch {
@@ -319,9 +364,10 @@ final class SynkModel: ObservableObject {
 
     /// Every version the vault keeps of a library's files, newest first.
     func versions(of library: LibraryState) async -> [SynkVersion] {
-        guard let engine else { return [] }
+        guard engine != nil else { return [] }
+        let id = library.id
         do {
-            let list: VersionList = try decodeBridge(engine.versions(library.id, path: ""))
+            let list: VersionList = try decodeBridge(await call { $0.versions(id, path: "") })
             return list.versions
         } catch {
             libraryMessage = "Loading the history failed: \(error.localizedDescription)"
@@ -331,10 +377,13 @@ final class SynkModel: ObservableObject {
 
     /// Puts a version back. What it replaces is kept as a version in turn.
     func restoreVersion(_ version: SynkVersion, in library: LibraryState) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = library.id
+        let path = version.path
+        let versionID = version.id
         do {
             let answer: RestoredVersion = try decodeBridge(
-                engine.restoreVersion(library.id, path: version.path, version: version.id))
+                await call { $0.restoreVersion(id, path: path, version: versionID) })
             libraryMessage = "Put back \(answer.restored.path)."
             await refresh()
         } catch {
@@ -344,9 +393,10 @@ final class SynkModel: ObservableObject {
 
     /// Lets the history limits apply again to the copies mass deletes left.
     func releaseCopies(_ library: LibraryState) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = library.id
         do {
-            let answer: ReleasedCopies = try decodeBridge(engine.releaseVault(library.id))
+            let answer: ReleasedCopies = try decodeBridge(await call { $0.releaseVault(id) })
             libraryMessage = "Released \(answer.released) copies."
             await refresh()
         } catch {
@@ -356,9 +406,10 @@ final class SynkModel: ObservableObject {
 
     /// Forgets a paired device. Nothing on disk changes.
     func unpair(_ peer: SynkPeer) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let id = peer.deviceId
         do {
-            try engine.unpair(peer.deviceId)
+            try await call { try $0.unpair(id) }
             pairMessage = "Unpaired \(peer.name)."
             await refresh()
         } catch {
@@ -367,9 +418,9 @@ final class SynkModel: ObservableObject {
     }
 
     func setDeviceName(_ name: String) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
         do {
-            try engine.setDeviceName(name)
+            try await call { try $0.setDeviceName(name) }
             settingsMessage = "Saved the name."
             await refresh()
         } catch {
@@ -380,9 +431,10 @@ final class SynkModel: ObservableObject {
     /// Sets the relay this device dials when a direct connection fails;
     /// an empty URL clears it.
     func setRelay(_ url: String) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let relay = url.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try engine.setRelay(url.trimmingCharacters(in: .whitespacesAndNewlines))
+            try await call { try $0.setRelay(relay) }
             settingsMessage = url.isEmpty ? "Cleared the relay." : "Saved the relay."
             await refresh()
         } catch {
@@ -393,14 +445,35 @@ final class SynkModel: ObservableObject {
     /// Sets how much history the vault keeps. How much is the user's
     /// choice; 0 is no limit (decision 0021).
     func setVaultLimits(_ limits: VaultLimits) async {
-        guard let engine else { return }
+        guard engine != nil else { return }
+        let keep = limits.keepVersions
+        let days = limits.maxAgeDays
+        let bytes = limits.maxBytes
         do {
-            let _: VaultState = try decodeBridge(engine.setVaultLimits(
-                limits.keepVersions, maxAgeDays: limits.maxAgeDays, maxBytes: limits.maxBytes))
+            let _: VaultState = try decodeBridge(await call {
+                $0.setVaultLimits(keep, maxAgeDays: days, maxBytes: bytes)
+            })
             settingsMessage = "Saved the history limits."
             await refresh()
         } catch {
             settingsMessage = "Saving the limits failed: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// The embedded engine, which the model hands to calls it runs off the
+/// main actor. The Go side takes its own locks, so any thread may call it.
+private final class Engine: @unchecked Sendable {
+    let synk: MobileSynk
+    init(_ synk: MobileSynk) { self.synk = synk }
+}
+
+enum SynkModelError: LocalizedError {
+    case notRunning
+
+    var errorDescription: String? {
+        switch self {
+        case .notRunning: return "The engine isn't running."
         }
     }
 }

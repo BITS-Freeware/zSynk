@@ -249,3 +249,44 @@ func TestResumeValidatesHash(t *testing.T) {
 		t.Fatal("PartialSize took a bad hash")
 	}
 }
+
+// A transfer that opens staged content just as another finishes it must
+// not lock the file the other one stored: appending there would break a
+// blob the store already holds. Found by two syncs receiving the same
+// content at once.
+func TestResumeDoesNotLockContentAnotherTransferStored(t *testing.T) {
+	s := newStore(t)
+	content := []byte("staged by the first transfer")
+	h := atomicfile.HashBytes(content)
+
+	first, err := s.Resume(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	resumeOpened = func() {
+		resumeOpened = func() {}
+		if err := first.Finish(); err != nil {
+			t.Errorf("the first transfer's Finish: %v", err)
+		}
+	}
+	t.Cleanup(func() { resumeOpened = func() {} })
+
+	second, err := s.Resume(h)
+	if err == nil {
+		if _, err := second.Write([]byte(" and more")); err != nil {
+			t.Fatal(err)
+		}
+		_ = second.Finish()
+		_ = second.Close()
+	}
+	got, err := s.Get(h)
+	if err != nil {
+		t.Fatalf("the stored blob doesn't read back: %v", err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("the stored blob is %q; want %q", got, content)
+	}
+}
