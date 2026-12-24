@@ -647,6 +647,9 @@ func (n *Node) PullFrom(remote *reconcile.Index, get func(hash string) ([]byte, 
 		return err
 	}
 	local := n.indexes[lib.ID]
+	if err := n.followCaseRenamesLocked(lib, local, remote); err != nil {
+		return err
+	}
 	remote = n.remoteFor(lib, local, remote)
 	ops := n.opsFor(lib, local, remote)
 	if len(ops) == 0 {

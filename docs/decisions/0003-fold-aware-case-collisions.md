@@ -40,7 +40,10 @@ Two smaller defects surfaced while fixing it:
    group therefore can't collide with each other, and two devices that
    spell the local file differently still converge, because the alias step
    matches conflict names by fold key, not by exact spelling.
-4. The apply backstop stays as the last line for classes this misses
+4. (Amended by decision 0028: a peer's change of case in a file's name is
+   followed as a rename before this rewrite, and a peer's version at a
+   name deleted here in a newer version isn't a collision.)
+5. The apply backstop stays as the last line for classes this misses
    (normalization, hard links): a set that would silently replace a file
    claimed by a live entry becomes a conflict copy beside it.
 

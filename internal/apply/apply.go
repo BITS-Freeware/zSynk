@@ -30,6 +30,7 @@ import (
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 	"github.com/BITS-Freeware/zSynk/internal/safepath"
 	"github.com/BITS-Freeware/zSynk/internal/vault"
+	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
 
 // MinFree is left free on each volume Synk writes to.
@@ -811,6 +812,62 @@ func (e *Env) log(tx string, st journal.Status, op, rel, hash, note string) erro
 	if _, err := e.Journal.Append(r); err != nil {
 		return fmt.Errorf("%w: %v", errJournal, err)
 	}
+	return nil
+}
+
+// RenameCase follows a peer's rename of from to to, another case of its
+// name in the same folder, on a volume that folds case, where the two
+// names are one file. The file takes its new name. In idx, to takes from's
+// content, with the vector of the delete record idx held for to, or none,
+// so the peer's version at to replaces it as any newer version would; from
+// becomes a delete record whose vector merges from's with gone's, the
+// peer's delete record there.
+//
+// A from that changed since the scan, or a to that's another file, is left
+// alone with ErrChangedSinceScan. Nothing is copied or replaced, so
+// nothing needs a vault snapshot, and the one rename is atomic.
+func (e *Env) RenameCase(from, to string, gone reconcile.Entry, idx *reconcile.Index) error {
+	if safepath.Check(from) != nil || safepath.Check(to) != nil || from == to ||
+		path.Dir(from) != path.Dir(to) || !strings.EqualFold(from, to) {
+		return fmt.Errorf("apply: %q to %q isn't a change of case", from, to)
+	}
+	cur, live := liveEntry(idx, from)
+	if _, taken := liveEntry(idx, to); !live || taken {
+		return ErrChangedSinceScan
+	}
+	if err := e.checkParents(from); err != nil {
+		return err
+	}
+	st, exists, err := e.lstat(from)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrChangedSinceScan
+	}
+	if other, there, err := e.lstat(to); err != nil {
+		return err
+	} else if there && !os.SameFile(st, other) {
+		return ErrChangedSinceScan
+	}
+	if ok, err := e.unchanged(from, st, cur); err != nil || !ok {
+		return errOr(err, ErrChangedSinceScan)
+	}
+	if err := e.root.Rename(from, to); err != nil {
+		return err
+	}
+	moved := cur
+	moved.Path = to
+	moved.Vector = vector.New()
+	if old, ok := idx.Entries[to]; ok {
+		moved.Vector = vector.Clone(old.Vector)
+	}
+	tomb := cur
+	tomb.Deleted = true
+	tomb.Vector = vector.Merge(cur.Vector, gone.Vector)
+	tomb.Meta = gone.Meta
+	idx.Entries[to] = moved
+	idx.Entries[from] = tomb
 	return nil
 }
 
