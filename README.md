@@ -178,6 +178,12 @@ re-pair and re-sync rebuilds the library. See
 - [Assessment (October 2026)](docs/ASSESSMENT.md)
 - [Roadmap](ROADMAP.md)
 
+## Web Pages
+
+The public web pages about zSynk, to be checked and brought current with every release and every change a visitor can see:
+
+- None yet. This repository is the only public page. A page that is published is listed here with its address, and carries the release notes of each public version.
+
 ## Contributing
 
 Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Report security problems privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
