@@ -120,6 +120,9 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSLocalNetworkUsageDescription: "zSynk syncs your documents directly with your Mac over your local network."
+        # zSynk carries its own encryption (Go's TLS, AES-GCM, Argon2id), all
+        # of it standard. App Store Connect asks about it when this is true.
+        ITSAppUsesNonExemptEncryption: true
         NSCameraUsageDescription: "zSynk uses the camera to read the pairing QR code your Mac shows."
         # BGTaskScheduler refuses to register a task its Info.plist does not
         # permit, so the identifiers Background.swift registers must be

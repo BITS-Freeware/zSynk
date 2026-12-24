@@ -25,7 +25,13 @@ Semantics, stated honestly rather than cleverly:
 
 - An ignored directory is not scanned into, so a re-include (`!pattern`)
   cannot rescue paths under an excluded directory. Re-includes work for
-  paths outside excluded directories.
+  paths outside excluded directories. (Amended 2026-12-22: the matcher
+  says so too. It used to answer for each path alone, so a file under a
+  folder ignored as `Work/Old`, or one a `!` pattern named inside an
+  ignored folder, wasn't ignored while the scan skipped it. It read as
+  deleted, and the delete reached every other device. Now a path under an
+  ignored folder is ignored, whatever the patterns say about the path
+  itself.)
 - Ignoring a path that already synced keeps the local copy and its index
   entry. A pattern must never turn into a deletion for anyone: the peer's
   copy stays, and this device's own delete of an ignored path propagates
