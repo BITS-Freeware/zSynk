@@ -327,7 +327,17 @@ func (w *world) step() {
 		w.say("%d mv %s %s", i, from, to)
 	case k < 60:
 		p := []string{"D/E", "F", "G", "D"}[w.r.IntN(4)]
+		_, err := os.Lstat(filepath.Join(w.dirs[i], p))
 		if os.MkdirAll(filepath.Join(w.dirs[i], p), 0o700) == nil {
+			if err != nil && w.ignored(i, p) {
+				// A folder made where an ignored file was replaces it, as a
+				// file put there does (see supersedeKnown).
+				ix, err := w.nodes[i].ExportIndex("notes")
+				must(w.t, err)
+				if e, ok := ix.Entries[p]; ok && !e.Deleted && e.Kind != reconcile.KindDir {
+					w.gone[w.content[e.Hash]] = true
+				}
+			}
 			w.say("%d mkdir %s", i, p)
 		}
 	case k < 63:

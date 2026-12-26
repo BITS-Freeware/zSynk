@@ -189,14 +189,23 @@ func respell(local, remote *reconcile.Index) (*reconcile.Index, bool) {
 			p := s.live[0]
 			e := remote.Entries[p]
 			if at == "" {
-				if ours != nil && slices.ContainsFunc(ours.deleted, func(d string) bool { return atLeast(local.Entries[d].Vector, e.Vector) }) {
-					// Deleted here since, under whichever spelling.
+				if ours != nil && slices.ContainsFunc(ours.deleted, func(d string) bool { return vector.Dominates(local.Entries[d].Vector, e.Vector) }) {
+					// Deleted here since, under whichever spelling. A record
+					// as new as the peer's version claims no delete: it asks
+					// for the file back (RestoreDeletes).
 					continue
 				}
 				at = path.Join(folder(path.Dir(p)), path.Base(p))
 			}
 			put(at, e)
 		case at == "":
+			// Nothing to delete, but a conflict copy made here under this
+			// name has to be newer than the delete (decision 0031).
+			for _, p := range s.deleted {
+				if _, ok := out.Entries[p]; !ok {
+					put(p, remote.Entries[p])
+				}
+			}
 		case len(s.incomplete) > 0:
 			// The peer has the file and can't read it, so no older delete
 			// of another spelling applies.
@@ -567,9 +576,12 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 				}
 			}
 		}
-		want, have := local.Entries[keeper]
-		if !have {
-			want, have = out.Entries[keeper]
+		// What the keeper holds once this sync is done, not what it holds
+		// now: a newer version from the peer replaces that, and then
+		// another spelling with the old content is its only copy.
+		want, have := local.Entries[keeper], localHeld[keeper]
+		if r, ok := out.Entries[keeper]; ok && !r.Deleted && !r.Incomplete && (!have || vector.Dominates(r.Vector, want.Vector)) {
+			want, have = r, true
 		}
 		for _, p := range paths {
 			if p == keeper {

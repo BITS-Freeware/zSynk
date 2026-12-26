@@ -144,20 +144,29 @@ type change struct {
 // compares versions across them (decision 0033), which takes two things:
 // that no two versions among them have the same count under key, and that a
 // path made here is newer than what this device knew under its other
-// spellings. A rename to another case of a name is then a newer version of
-// the file it renames.
+// spellings and has deleted. A rename to another case of a name is then a
+// newer version of the file it renames. A spelling that's still here, where
+// the volume tells case apart, is another file, which the new one replaces
+// nothing of.
 func countByName(prev, next *Index, changed []change, key string) {
 	if prev == nil || len(prev.Entries) == 0 || len(changed) == 0 {
 		return
 	}
-	known := map[string]vector.Vector{}
+	// By FoldKey: the highest count under key, and the versions deleted.
+	count := map[string]uint64{}
+	gone := map[string]vector.Vector{}
 	for _, c := range changed {
-		known[FoldKey(c.path)] = nil
+		count[FoldKey(c.path)] = 0
 	}
 	for p, e := range prev.Entries {
 		k := FoldKey(p)
-		if v, ok := known[k]; ok {
-			known[k] = vector.Merge(v, e.Vector)
+		n, ok := count[k]
+		if !ok {
+			continue
+		}
+		count[k] = max(n, e.Vector.Get(key))
+		if next.Entries[p].Deleted {
+			gone[k] = vector.Merge(gone[k], e.Vector)
 		}
 	}
 	// What was made counts last, so a rename is newer than the delete that
@@ -171,14 +180,14 @@ func countByName(prev, next *Index, changed []change, key string) {
 	for _, c := range changed {
 		k := FoldKey(c.path)
 		e := next.Entries[c.path]
+		v := vector.Clone(e.Vector)
 		if c.made {
-			e.Vector = vector.Merge(e.Vector, known[k])
+			v = vector.Merge(v, gone[k])
 		}
-		count := known[k].Get(key) + 1
-		e.Vector = vector.Clone(e.Vector)
-		e.Vector[key] = count
+		count[k]++
+		v[key] = count[k]
+		e.Vector = v
 		next.Entries[c.path] = e
-		known[k] = vector.Merge(known[k], vector.Vector{key: count})
 	}
 }
 

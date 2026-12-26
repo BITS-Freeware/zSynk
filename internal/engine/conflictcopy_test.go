@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BITS-Freeware/zSynk/internal/atomicfile"
+	"github.com/BITS-Freeware/zSynk/internal/config"
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 )
 
@@ -181,4 +182,49 @@ func TestAFolderNoLongerIgnoredTakesWhatHappenedMeanwhile(t *testing.T) {
 		wantGone(t, dir, "Archive/gone.md")
 		wantFile(t, dir, "Archive/edited.md", "after")
 	}
+}
+
+// A conflict copy is moved back over the file it's a copy of, which deletes
+// the copy, and a device that never had the copy hears of it. It used to
+// forget a delete of a path it never had. So when the same content lost
+// again there, the new copy was no newer than the delete, which then
+// removed it everywhere.
+func TestADeleteIsPassedOnByADeviceThatNeverHadTheFile(t *testing.T) {
+	a, b, dirA, dirB := pairedLibrary(t)
+	c := openNode(t, "C")
+	dirC := filepath.Join(t.TempDir(), "notes")
+	must(t, Pair(a, c))
+	must(t, Pair(b, c))
+	must(t, c.EnableLibrary(config.Library{ID: "notes", Preset: "custom", Label: "n", Path: dirC, ShareAll: true}))
+
+	now := time.Now()
+	writeFile(t, dirA, "note.md", "one")
+	touch(t, dirA, "note.md", now.Add(-2*time.Hour))
+	writeFile(t, dirC, "note.md", "two")
+	touch(t, dirC, "note.md", now.Add(-time.Hour))
+	one := copyOf("note.md", "one")
+	pull(t, a, c)
+	must(t, os.Rename(filepath.Join(dirA, one), filepath.Join(dirA, "note.md")))
+	pull(t, b, a)
+	wantFiles(t, "the second device", dirB, map[string]string{"note.md": "one"})
+	if e := b.Index("notes").Entries[one]; !e.Deleted {
+		t.Errorf("the second device has no record of the delete: %+v", e)
+	}
+
+	writeFile(t, dirC, "note.md", "three")
+	pull(t, b, c)
+	want := map[string]string{"note.md": "three", one: "one"}
+	wantFiles(t, "the second device", dirB, want)
+	pull(t, a, b)
+	wantFiles(t, "the first device", dirA, want)
+	pull(t, c, a)
+	wantFiles(t, "the third device", dirC, want)
+}
+
+// pull has to take what from has.
+func pull(t *testing.T, to, from *Node) {
+	t.Helper()
+	idx, err := from.ExportIndex("notes")
+	must(t, err)
+	must(t, to.PullFrom(idx, from.GetBlob))
 }

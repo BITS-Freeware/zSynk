@@ -55,17 +55,21 @@ func TestReconcile(t *testing.T) {
 		t.Errorf("Reconcile(nil, nil) = %#v; want nil", got)
 	}
 
-	// Remote-only live entry becomes a set; remote-only tombstone does not.
+	// Remote-only live entry becomes a set; remote-only tombstone is kept.
 	remote := NewIndex("f", "bob")
 	remote.Entries["new.md"] = Entry{Path: "new.md", Kind: KindFile, Hash: "h2", Size: 2, Vector: vec("bob", 1), Meta: Meta{By: "bob"}}
 	remote.Entries["gone.md"] = Entry{Path: "gone.md", Kind: KindFile, Deleted: true, Vector: vec("bob", 1)}
 	ops := Reconcile(NewIndex("f", "alice"), remote)
-	if len(ops) != 1 {
-		t.Fatalf("Reconcile gave %d ops; want 1: %#v", len(ops), ops)
+	if len(ops) != 2 {
+		t.Fatalf("Reconcile gave %d ops; want 2: %#v", len(ops), ops)
 	}
-	want := Op{Kind: OpSet, Path: "new.md", KindFile: KindFile, Hash: "h2", Size: 2, Vector: vec("bob", 1), Meta: Meta{By: "bob"}}
+	want := Op{Kind: OpMergeVector, Path: "gone.md", KindFile: KindFile, Deleted: true, Vector: vec("bob", 1)}
 	if !reflect.DeepEqual(ops[0], want) {
 		t.Errorf("op = %+v; want %+v", ops[0], want)
+	}
+	want = Op{Kind: OpSet, Path: "new.md", KindFile: KindFile, Hash: "h2", Size: 2, Vector: vec("bob", 1), Meta: Meta{By: "bob"}}
+	if !reflect.DeepEqual(ops[1], want) {
+		t.Errorf("op = %+v; want %+v", ops[1], want)
 	}
 
 	// Local-only entries produce nothing: no invented deletes or pushes here.
@@ -79,8 +83,8 @@ func TestReconcile(t *testing.T) {
 	local.Entries["skip.md"] = Entry{Path: "skip.md", Kind: KindFile, Incomplete: true}
 	remote.Entries["skip.md"] = Entry{Path: "skip.md", Kind: KindFile, Hash: "h9", Vector: vec("bob", 1)}
 	remote.Entries["skip2.md"] = Entry{Path: "skip2.md", Kind: KindFile, Incomplete: true, Hash: "h8", Vector: vec("bob", 1)}
-	if ops := Reconcile(local, remote); len(ops) != 1 {
-		t.Errorf("Reconcile with incomplete entries gave %d ops; want 1: %#v", len(ops), ops)
+	if ops := Reconcile(local, remote); len(ops) != 2 {
+		t.Errorf("Reconcile with incomplete entries gave %d ops; want 2: %#v", len(ops), ops)
 	}
 }
 
@@ -93,11 +97,12 @@ func TestReconcilePair(t *testing.T) {
 	}
 
 	t.Run("missing local", func(t *testing.T) {
-		if _, ok := reconcilePair(Entry{}, false, tomb("a.md", vec("bob", 1))); ok {
-			t.Error("a remote tombstone with no local entry must be ignored")
+		op, ok := reconcilePair(Entry{}, false, tomb("a.md", vec("bob", 1)))
+		if !ok || op.Kind != OpMergeVector || op.Path != "a.md" || !op.Deleted || !reflect.DeepEqual(op.Vector, vec("bob", 1)) {
+			t.Errorf("reconcilePair = %+v, %v; want bob's tombstone kept", op, ok)
 		}
 		r := live("a.md", "h1", vec("bob", 1))
-		op, ok := reconcilePair(Entry{}, false, r)
+		op, ok = reconcilePair(Entry{}, false, r)
 		if !ok || op.Kind != OpSet || op.Path != "a.md" || op.Hash != "h1" || op.Size != 3 || !reflect.DeepEqual(op.Vector, vec("bob", 1)) || op.Meta.By != "alice" {
 			t.Errorf("reconcilePair = %+v, %v; want a set of bob's version", op, ok)
 		}

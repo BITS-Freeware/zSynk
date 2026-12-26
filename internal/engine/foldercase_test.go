@@ -232,6 +232,11 @@ func TestRespellTakesTheSpellingsHere(t *testing.T) {
 	if fmt.Sprint(have) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", have, want)
 	}
+	// A record no newer than the peer's version asks for the file back.
+	back, _ := respell(index("notes", deleted(entry("a.md", "h1"))), index("notes", entry("a.md", "h1")))
+	if e, ok := back.Entries["a.md"]; !ok || e.Deleted {
+		t.Fatalf("a file asked for back: %+v", back.Entries)
+	}
 	if _, ok := respell(local, index("notes", entry("x.md", "h1"), entry("X.md", "h2"))); ok {
 		t.Fatal("took two live spellings of one name")
 	}
@@ -259,6 +264,36 @@ func TestAConflictSettlesWhenItsCopysNameDiffersInCase(t *testing.T) {
 	must(t, SyncOnce(a, b, "notes"))
 	want := map[string]string{"Note.md": "three", copyOf: "one"}
 	wantFiles(t, "the first Mac", dirA, want)
+	wantFiles(t, "the second Mac", dirB, want)
+	wantQuiet(t, a, b)
+}
+
+// A conflict copy is moved back over the file it's a copy of, which deletes
+// the copy. When the same content loses again on a device that never had
+// the copy, the new one is newer than that delete, which would otherwise
+// remove it everywhere.
+func TestACopyMadeAgainOutlivesTheDeleteOfTheFirst(t *testing.T) {
+	a, b, dirA, dirB := pairedLibrary(t)
+	folds := func(string) bool { return true }
+	a.FoldProbe, b.FoldProbe = folds, folds
+	now := time.Now()
+	writeFile(t, dirA, "note.md", "one")
+	touch(t, dirA, "note.md", now.Add(-2*time.Hour))
+	writeFile(t, dirB, "note.md", "two")
+	touch(t, dirB, "note.md", now.Add(-time.Hour))
+	one := copyOf("note.md", "one")
+	pull(t, a, b)
+	wantFiles(t, "the first Mac", dirA, map[string]string{"note.md": "two", one: "one"})
+	must(t, os.Rename(filepath.Join(dirA, one), filepath.Join(dirA, "note.md")))
+	writeFile(t, dirB, "note.md", "three")
+
+	// The other Mac makes the copy, and this one learns of it from there.
+	pull(t, b, a)
+	want := map[string]string{"note.md": "three", one: "one"}
+	wantFiles(t, "the second Mac", dirB, want)
+	pull(t, a, b)
+	wantFiles(t, "the first Mac", dirA, want)
+	must(t, SyncOnce(a, b, "notes"))
 	wantFiles(t, "the second Mac", dirB, want)
 	wantQuiet(t, a, b)
 }

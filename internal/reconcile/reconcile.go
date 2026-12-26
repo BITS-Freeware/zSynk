@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"cmp"
 	"path"
 	"path/filepath"
 	"sort"
@@ -77,25 +78,33 @@ type Index struct {
 // case, and apply catches what this misses before a file is replaced.
 func FoldKey(p string) string { return strings.ToLower(p) }
 
-// Spellings returns the live paths in idx, by FoldKey, that differ only in
-// case from one of the paths given. Where the volume tells case apart, no
-// path does, and it returns nil.
-func (idx *Index) Spellings(paths ...string) map[string]string {
-	if !idx.Folds {
-		return nil
-	}
-	want := make(map[string]bool, len(paths))
+// Name is what an index holds under one name, whatever its case.
+type Name struct {
+	// Live is the path that isn't deleted, or "".
+	Live string
+	// Seen merges the versions of every path, deletes included.
+	Seen vector.Vector
+}
+
+// Named returns what idx holds under the names of the paths given, by
+// FoldKey. It's for a library on a volume that folds case. Elsewhere paths
+// that differ in case are files of their own.
+func (idx *Index) Named(paths ...string) map[string]Name {
+	out := make(map[string]Name, len(paths))
 	for _, p := range paths {
-		want[FoldKey(p)] = true
+		out[FoldKey(p)] = Name{}
 	}
-	out := map[string]string{}
 	for p, e := range idx.Entries {
-		if e.Deleted || e.Incomplete {
+		k := FoldKey(p)
+		n, ok := out[k]
+		if !ok {
 			continue
 		}
-		if k := FoldKey(p); want[k] {
-			out[k] = p
+		if !e.Deleted && !e.Incomplete {
+			n.Live = p
 		}
+		n.Seen = vector.Merge(n.Seen, e.Vector)
+		out[k] = n
 	}
 	return out
 }
@@ -239,9 +248,12 @@ func placeCopies(ops []Op, local, remote *Index) []Op {
 	if len(names) == 0 {
 		return ops
 	}
-	// A copy here may have its name in another case, as when the file it's
-	// a copy of had its own changed since.
-	here := local.Spellings(names...)
+	// A copy may have its name in another case, as when the file it's a copy
+	// of had its own changed since.
+	var here, there map[string]Name
+	if local.Folds {
+		here, there = local.Named(names...), remote.Named(names...)
+	}
 	drop := map[int]bool{}
 	for i := range ops {
 		op := &ops[i]
@@ -250,9 +262,8 @@ func placeCopies(ops []Op, local, remote *Index) []Op {
 		}
 		placed := false
 		for _, name := range ConflictPaths(op.Path, op.ConflictHash) {
-			if p, ok := here[FoldKey(name)]; ok {
-				name = p
-			}
+			ours, theirs := here[FoldKey(name)], there[FoldKey(name)]
+			name = cmp.Or(ours.Live, theirs.Live, name)
 			j, changes := at[name]
 			if changes && ops[j].Kind == OpConflict {
 				continue
@@ -273,7 +284,9 @@ func placeCopies(ops []Op, local, remote *Index) []Op {
 			op.ConflictPath = name
 			op.ConflictVector = vector.Merge(l.Vector, r.Vector)
 			if !live || len(op.ConflictVector) == 0 {
-				op.ConflictVector = CopyVector(op.ConflictVector, op.ConflictHash)
+				// Newer than any delete of the name, in whichever case.
+				seen := vector.Merge(ours.Seen, theirs.Seen)
+				op.ConflictVector = CopyVector(vector.Merge(op.ConflictVector, seen), op.ConflictHash)
 			}
 			if changes {
 				drop[j] = true
@@ -309,7 +322,10 @@ func CopyVector(v vector.Vector, hash string) vector.Vector {
 func reconcilePair(l Entry, hasL bool, r Entry) (Op, bool) {
 	if !hasL {
 		if r.Deleted {
-			return Op{}, false
+			// Nothing to delete, but the record is kept and passed on. A
+			// device without it can't tell an old version from one newer
+			// than the delete, or make a conflict copy that outlives it.
+			return Op{Kind: OpMergeVector, Path: r.Path, KindFile: r.Kind, Hash: r.Hash, Size: r.Size, Deleted: true, Vector: vector.Clone(r.Vector), Meta: r.Meta}, true
 		}
 		return set(r, vector.Clone(r.Vector)), true
 	}

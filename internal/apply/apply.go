@@ -8,6 +8,7 @@
 package apply
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -365,10 +366,16 @@ func (e *Env) applyOne(op reconcile.Op, idx *reconcile.Index) error {
 	}
 	switch op.Kind {
 	case reconcile.OpMergeVector:
-		if ent, ok := idx.Entries[op.Path]; ok {
-			ent.Vector = op.Vector
-			idx.Entries[op.Path] = ent
+		ent, ok := idx.Entries[op.Path]
+		if !ok && !op.Deleted {
+			return nil
 		}
+		if !ok {
+			// A delete of a path this device never had.
+			ent = reconcile.Entry{Path: op.Path, Kind: op.KindFile, Hash: op.Hash, Size: op.Size, Deleted: true, Meta: op.Meta}
+		}
+		ent.Vector = op.Vector
+		idx.Entries[op.Path] = ent
 		return nil
 	case reconcile.OpDelete:
 		return e.applyDelete(op, idx)
@@ -456,13 +463,15 @@ func (e *Env) claimedBy(rel string, st fs.FileInfo, idx *reconcile.Index) string
 // and it finds the copy there, or deleted by the user, and does nothing.
 func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconcile.Index, why string) error {
 	dst := ""
-	var there reconcile.Entry
+	var seen vector.Vector
 	names := reconcile.ConflictPaths(rel, want.hash)
-	here := idx.Spellings(names...)
+	var here map[string]reconcile.Name
+	if idx.Folds {
+		here = idx.Named(names...)
+	}
 	for _, name := range names {
-		if p, ok := here[reconcile.FoldKey(name)]; ok {
-			name = p
-		}
+		named := here[reconcile.FoldKey(name)]
+		name = cmp.Or(named.Live, name)
 		ent, live := liveEntry(idx, name)
 		same := ent.Hash == want.hash && ent.Kind == want.kind
 		if live && !same {
@@ -476,7 +485,7 @@ func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconci
 			idx.Entries[name] = ent
 			return nil
 		}
-		dst, there = name, ent
+		dst, seen = name, vector.Merge(ent.Vector, named.Seen)
 		break
 	}
 	if dst == "" {
@@ -489,7 +498,7 @@ func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconci
 		// New since the scan.
 		return errOr(err, ErrChangedSinceScan)
 	}
-	op := reconcile.Op{Vector: reconcile.CopyVector(there.Vector, want.hash)}
+	op := reconcile.Op{Vector: reconcile.CopyVector(seen, want.hash)}
 	tx := newTx()
 	stage := path.Join(e.stageRoot, tx)
 	if err := e.log(tx, journal.StatusStarted, "set", dst, want.hash, "kept beside "+rel+", "+why); err != nil {
