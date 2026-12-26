@@ -36,6 +36,7 @@ A device's ID, such as `QQKX-AHEH-BZYC-WDA9`, is the first 80 bits of the SHA-25
 | `size` | `index`, `want`, `blob` | The length of the body that follows |
 | `offset` | `blob` | How many bytes of the blob the receiver already holds, so the body starts there. Absent when the transfer starts from the first byte |
 | `error` | `error` | Why the sender stopped. It's shown to the user, cleaned to one line of at most 200 printable characters |
+| `code` | `error` | A reason the receiver acts on. `not-paired` answers the `hello` of a device the sender isn't paired with, or no longer is; the receiver then tells its user, rather than report one more failed sync. Other errors have none |
 
 | Kind | Body | Sent |
 | --- | --- | --- |

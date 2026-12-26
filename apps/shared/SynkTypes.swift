@@ -20,6 +20,13 @@ struct SynkStatus: Codable {
     let vault: VaultState?
     let libraries: [LibraryState]
     let peers: [SynkPeer]
+
+    /// Whether `peer` has unpaired this device, as its last answer said.
+    func isUnpaired(by peer: SynkPeer) -> Bool {
+        libraries.contains { library in
+            library.devices.contains { $0.deviceId == peer.deviceId && $0.unpaired == true }
+        }
+    }
 }
 
 /// How much history the vault keeps, and what it holds (decision 0021).
@@ -94,6 +101,8 @@ struct DeviceSync: Codable, Identifiable {
     let error: String?
     let errorAt: Date?
     let retryAt: Date?
+    /// Whether the device isn't paired with this one any more.
+    let unpaired: Bool?
 }
 
 /// A paired device.

@@ -784,6 +784,7 @@ func (n *Node) addPeer(p config.Peer) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.Config.UpsertPeer(p)
+	n.forgetFailuresLocked(p.DeviceID)
 	return n.saveConfigLocked()
 }
 
@@ -897,6 +898,9 @@ type DeviceSync struct {
 	Error    string    `json:"error,omitempty"`
 	ErrorAt  time.Time `json:"errorAt,omitzero"`
 	RetryAt  time.Time `json:"retryAt,omitzero"`
+	// Unpaired means the device isn't paired with this one any more, so
+	// nothing syncs with it until the two pair again.
+	Unpaired bool `json:"unpaired,omitempty"`
 }
 
 func (n *Node) Status() Status {
@@ -936,7 +940,7 @@ func (n *Node) Status() Status {
 				continue
 			}
 			m := n.synced[syncPair{p.DeviceID, l.ID}]
-			d := DeviceSync{DeviceID: p.DeviceID, Name: p.Name, LastSync: m.at.UTC(), Failures: m.failures, Error: m.err, ErrorAt: m.failedAt.UTC()}
+			d := DeviceSync{DeviceID: p.DeviceID, Name: p.Name, LastSync: m.at.UTC(), Failures: m.failures, Error: m.err, ErrorAt: m.failedAt.UTC(), Unpaired: m.unpaired}
 			if m.failures > 0 {
 				d.RetryAt = m.failedAt.Add(retryAfter(m.failures)).UTC()
 			}

@@ -289,6 +289,10 @@ func TestDiagnose(t *testing.T) {
 			},
 		},
 		{
+			engine.LibraryState{Library: lib, Devices: []engine.DeviceSync{{Name: "iPhone", Failures: 3, Error: "unpaired there", Unpaired: true}}},
+			[]string{"Notes: doesn't sync with iPhone: unpaired there"},
+		},
+		{
 			engine.LibraryState{Library: lib, Notice: "its index was damaged, so it started a new history"},
 			[]string{"Notes: its index was damaged, so it started a new history"},
 		},

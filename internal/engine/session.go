@@ -168,7 +168,7 @@ func (n *Node) handleConn(raw net.Conn, relayPeer *config.Peer) error {
 	case transport.KindHello:
 		p, ok := n.peerByKey(pub)
 		if !ok {
-			return refuse(c, "unknown device; pair first")
+			return transport.WriteMsg(c, transport.Msg{Kind: transport.KindError, Error: "unknown device; pair first", Code: transport.CodeNotPaired})
 		}
 		if viaRelay && p.DeviceID != relayPeer.DeviceID {
 			return refuse(c, "this relay room belongs to another device")
@@ -692,6 +692,11 @@ func (n *Node) hello(c net.Conn, p config.Peer, addr, folderID string) (err erro
 	helloOK, err := transport.ReadMsg(c)
 	if err != nil {
 		return err
+	}
+	if helloOK.Kind == transport.KindError && helloOK.Code == transport.CodeNotPaired {
+		// The connection proved this is the paired device, so it's the one
+		// that ended the pairing.
+		return ErrUnpairedThere
 	}
 	if helloOK.Kind != transport.KindHelloOK {
 		return fmt.Errorf("%w: %s", ErrRefused, peerText(helloOK.Error))

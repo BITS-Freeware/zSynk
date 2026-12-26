@@ -171,7 +171,14 @@ struct PeersSection: View {
         Section("Paired devices") {
             if let peers = model.status?.peers, !peers.isEmpty {
                 ForEach(peers) { peer in
-                    Label(peer.name, systemImage: "laptopcomputer.and.iphone")
+                    VStack(alignment: .leading) {
+                        Label(peer.name, systemImage: "laptopcomputer.and.iphone")
+                        if model.status?.isUnpaired(by: peer) == true {
+                            Text("It has unpaired this device. Pair the two again, or unpair it here.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    }
                         .swipeActions(edge: .trailing) {
                             Button("Unpair", role: .destructive) { unpairing = peer }
                         }

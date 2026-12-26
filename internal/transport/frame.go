@@ -35,6 +35,10 @@ const (
 	KindDone     Kind = "done"
 )
 
+// CodeNotPaired is the Code of an error sent to a device this one isn't
+// paired with, or no longer is.
+const CodeNotPaired = "not-paired"
+
 // Msg is one frame. TLS authenticates both devices and protects every
 // byte, so frames carry no signatures; who sent one is the key on the
 // connection.
@@ -46,7 +50,10 @@ type Msg struct {
 	// bound to the connection, so it can't be used on another.
 	Proof string `json:"proof,omitempty"`
 	Error string `json:"error,omitempty"`
-	Hash  string `json:"hash,omitempty"`
+	// Code names the reason of an error the receiver acts on, such as
+	// CodeNotPaired. Error says it in words.
+	Code string `json:"code,omitempty"`
+	Hash string `json:"hash,omitempty"`
 	// Size is the length of the body that follows the message: a blob's
 	// content, an index, or a want list.
 	Size int64 `json:"size,omitempty"`
