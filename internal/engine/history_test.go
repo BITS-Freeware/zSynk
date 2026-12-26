@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/BITS-Freeware/zSynk/internal/config"
+	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
+	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 )
 
 // Three devices share a library while people write, delete, and move files
@@ -28,27 +30,37 @@ import (
 const HistoriesEnv = "SYNK_TEST_HISTORIES"
 
 func TestHistoriesLoseNothing(t *testing.T) {
+	// The extra seeds are histories that lost a file once.
+	runHistories(t, false, []int{57, 224, 457, 462, 475, 477, 542, 545, 599})
+}
+
+// The same with people who also change the case of names, which is one file
+// on a volume that folds case, as Macs have, and two on others. The test
+// runs on what the system's temporary folder is on. Where that folds case,
+// SYNK_CASE_SENSITIVE_DIR gives every other history a device that doesn't.
+func TestHistoriesWithChangesOfCaseLoseNothing(t *testing.T) {
+	runHistories(t, true, nil)
+}
+
+func runHistories(t *testing.T, cases bool, extra []int) {
 	from, count, steps := 0, 32, 60
 	if testing.Short() {
 		count = 8
 	}
+	seeds := extra
 	if s := os.Getenv(HistoriesEnv); s != "" {
 		if _, err := fmt.Sscan(s, &from, &count, &steps); err != nil {
 			t.Fatalf("%s=%q; want a first seed, a number of histories, and a number of steps", HistoriesEnv, s)
 		}
+		seeds = nil
 	}
-	seeds := []int{}
 	for seed := from; seed < from+count; seed++ {
 		seeds = append(seeds, seed)
-	}
-	if os.Getenv(HistoriesEnv) == "" {
-		// Histories that lost a file once.
-		seeds = append(seeds, 57, 224, 457, 462, 475, 477, 542, 545, 599)
 	}
 	for _, seed := range seeds {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
 			t.Parallel()
-			runHistory(t, uint64(seed), steps)
+			runHistory(t, uint64(seed), steps, cases)
 		})
 	}
 }
@@ -61,6 +73,10 @@ type world struct {
 	dirs  []string
 	// ignoring says which devices ignore the folder D.
 	ignoring [3]bool
+	// cases says that people change the case of names, and folds which
+	// devices' volumes fold case.
+	cases bool
+	folds [3]bool
 	// made is every content written once, and gone those a person replaced
 	// or deleted on a device that had them.
 	made []string
@@ -105,6 +121,7 @@ func tree(t *testing.T, dir string) map[string]string {
 // supersede notes that a person is about to replace or delete rel on
 // device i, and with it all it holds.
 func (w *world) supersede(i int, rel string) {
+	rel = w.actual(i, rel)
 	for p, c := range tree(w.t, w.dirs[i]) {
 		if (p == rel || strings.HasPrefix(p, rel+"/")) && c != "/" {
 			w.gone[c] = true
@@ -148,7 +165,58 @@ func (w *world) pick(i int) string {
 	if have := slices.Sorted(maps.Keys(tree(w.t, w.dirs[i]))); len(have) > 0 && w.r.IntN(2) == 0 {
 		return have[w.r.IntN(len(have))]
 	}
-	return simPaths[w.r.IntN(len(simPaths))]
+	p := simPaths[w.r.IntN(len(simPaths))]
+	if w.cases && w.r.IntN(4) == 0 {
+		p = w.actual(i, recase(p))
+	}
+	return w.actual(i, p)
+}
+
+// actual is rel as device i spells it: where its volume folds case, the
+// names of what's there may differ in case from rel's.
+func (w *world) actual(i int, rel string) string {
+	if !w.folds[i] {
+		return rel
+	}
+	dir, name := path.Split(rel)
+	if dir != "" {
+		dir = w.actual(i, strings.TrimSuffix(dir, "/"))
+	}
+	ents, _ := os.ReadDir(filepath.Join(w.dirs[i], dir))
+	for _, e := range ents {
+		if strings.EqualFold(e.Name(), name) {
+			name = e.Name()
+		}
+	}
+	return path.Join(dir, name)
+}
+
+// recase is rel with another case of its last name.
+func recase(rel string) string {
+	dir, name := path.Split(rel)
+	ext := path.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	if up := strings.ToUpper(stem); up != stem {
+		return dir + up + ext
+	}
+	return dir + strings.ToLower(stem) + ext
+}
+
+// changeCase gives something on device i another case of its name, as a
+// person would. Where the volume tells case apart and the new name is
+// something else, nothing happens.
+func (w *world) changeCase(i int) {
+	have := slices.Sorted(maps.Keys(tree(w.t, w.dirs[i])))
+	if len(have) == 0 {
+		return
+	}
+	from := have[w.r.IntN(len(have))]
+	to := recase(from)
+	if _, err := os.Lstat(filepath.Join(w.dirs[i], to)); err == nil && !w.folds[i] {
+		return
+	}
+	must(w.t, os.Rename(filepath.Join(w.dirs[i], from), filepath.Join(w.dirs[i], to)))
+	w.say("%d mv %s %s", i, from, to)
 }
 
 // blocked reports whether a folder on the way to rel is a file or package.
@@ -194,6 +262,10 @@ func (w *world) put(i int, rel, content string) {
 // step does one thing on one device.
 func (w *world) step() {
 	i := w.r.IntN(len(w.nodes))
+	if w.cases && w.r.IntN(8) == 0 {
+		w.changeCase(i)
+		return
+	}
 	switch k := w.r.IntN(100); {
 	case k < 30:
 		c := "c" + strconv.Itoa(len(w.made))
@@ -262,6 +334,9 @@ func (w *world) step() {
 		w.nodes[i] = reopen(w.t, w.nodes[i])
 		w.nodes[i].PackageSettle = 0
 		w.say("%d reopen", i)
+	case k < 65 && w.cases:
+		// An ignore pattern matches by case, so what it says of a folder
+		// whose case changes is for TestFolderRenameKeepsWhatIsIgnored.
 	case k < 65:
 		w.ignoring[i] = !w.ignoring[i]
 		w.setIgnore(i)
@@ -323,12 +398,20 @@ func (w *world) answerHeld() {
 	}
 }
 
-func runHistory(t *testing.T, seed uint64, steps int) {
-	w := &world{t: t, r: rand.New(rand.NewPCG(seed, 1)), gone: map[string]bool{}, content: map[string]string{}}
+func runHistory(t *testing.T, seed uint64, steps int, cases bool) {
+	w := &world{t: t, cases: cases, r: rand.New(rand.NewPCG(seed, 1)), gone: map[string]bool{}, content: map[string]string{}}
 	for i := 0; i < 3; i++ {
 		n := openNode(t, "n"+strconv.Itoa(i))
 		n.PackageSettle = 0
-		dir := filepath.Join(t.TempDir(), "notes")
+		root := t.TempDir()
+		if cs := os.Getenv("SYNK_CASE_SENSITIVE_DIR"); cs != "" && cases && i == 0 && seed%2 == 1 {
+			var err error
+			root, err = os.MkdirTemp(cs, "history")
+			must(t, err)
+			defer os.RemoveAll(root)
+		}
+		w.folds[i] = cases && fsmeta.FoldsCase(root)
+		dir := filepath.Join(root, "notes")
 		for _, o := range w.nodes {
 			must(t, Pair(n, o))
 		}
@@ -365,10 +448,12 @@ func runHistory(t *testing.T, seed uint64, steps int) {
 			trees = append(trees, tree(t, d))
 		}
 		now := fmt.Sprint(trees)
-		if now == last && maps.Equal(trees[0], trees[1]) && maps.Equal(trees[1], trees[2]) {
+		if now == last && w.agree(trees) {
 			live := map[string]bool{}
-			for _, c := range trees[0] {
-				live[c] = true
+			for _, tr := range trees {
+				for _, c := range tr {
+					live[c] = true
+				}
 			}
 			for _, c := range w.made {
 				if !w.gone[c] && !live[c] {
@@ -383,4 +468,27 @@ func runHistory(t *testing.T, seed uint64, steps int) {
 		}
 		last = now
 	}
+}
+
+// agree reports whether the devices hold the same. Where volumes fold case,
+// devices may still spell a name differently. A device that tells case apart
+// can hold a folder and a file, or two files, whose names are one name on
+// the others, so it's only compared with others like it.
+func (w *world) agree(trees []map[string]string) bool {
+	seen := map[bool]map[string]string{}
+	for i, tr := range trees {
+		folds := w.folds[i]
+		if folds {
+			by := map[string]string{}
+			for p, c := range tr {
+				by[reconcile.FoldKey(p)] = c
+			}
+			tr = by
+		}
+		if seen[folds] != nil && !maps.Equal(seen[folds], tr) {
+			return false
+		}
+		seen[folds] = tr
+	}
+	return true
 }

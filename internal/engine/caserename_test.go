@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
@@ -123,31 +124,41 @@ func TestCaseRenameConcurrentWithAnEditKeepsBoth(t *testing.T) {
 }
 
 func TestCaseRenamesFindsAPeersChangeOfCase(t *testing.T) {
-	gone := func(e reconcile.Entry) reconcile.Entry {
-		e.Deleted = true
-		e.Vector = e.Vector.Bump("A")
+	later := func(e reconcile.Entry, n int) reconcile.Entry {
+		for range n {
+			e.Vector = e.Vector.Bump("A")
+		}
 		return e
 	}
-	local := index("notes", entry("notes.md", "h1"), entry("Folder/a.md", "h3"))
-	remote := index("notes", gone(entry("notes.md", "h1")), entry("Notes.md", "h2"))
-	got := caseRenames(local, remote)
-	if len(got) != 1 || got[0].from != "notes.md" || got[0].to != "Notes.md" {
-		t.Fatalf("got %+v", got)
+	gone := func(e reconcile.Entry) reconcile.Entry {
+		e.Deleted = true
+		return later(e, 1)
+	}
+	made := func(path, hash string) reconcile.Entry { return later(entry(path, hash), 2) }
+	dir := func(e reconcile.Entry) reconcile.Entry {
+		e.Kind, e.Hash = reconcile.KindDir, ""
+		return e
+	}
+	local := index("notes", entry("notes.md", "h1"), dir(entry("Folder", "")), entry("Folder/a.md", "h3"))
+	remote := index("notes", gone(entry("notes.md", "h1")), made("Notes.md", "h2"),
+		gone(dir(entry("Folder", ""))), dir(made("folder", "")), gone(entry("Folder/a.md", "h3")), made("folder/A.md", "h3"))
+	want := []caseRename{{"Folder", "folder"}, {"notes.md", "Notes.md"}, {"Folder/a.md", "folder/A.md"}}
+	if got := caseRenames(local, remote); !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 
 	for name, remote := range map[string]*reconcile.Index{
-		"no delete":           index("notes", entry("Notes.md", "h2")),
-		"a delete not as new": index("notes", func() reconcile.Entry { e := entry("notes.md", "h1"); e.Deleted = true; return e }(), entry("Notes.md", "h2")),
-		"two new names":       index("notes", gone(entry("notes.md", "h1")), entry("Notes.md", "h2"), entry("NOTES.md", "h4")),
-		"another folder":      index("notes", gone(entry("Folder/a.md", "h3")), entry("folder/a.md", "h3")),
-		"another kind":        index("notes", gone(entry("notes.md", "h1")), func() reconcile.Entry { e := entry("Notes.md", "h2"); e.Kind = reconcile.KindPackage; return e }()),
+		"no delete":     index("notes", made("Notes.md", "h2")),
+		"not newer":     index("notes", gone(entry("notes.md", "h1")), entry("Notes.md", "h2")),
+		"two new names": index("notes", gone(entry("notes.md", "h1")), made("Notes.md", "h2"), made("NOTES.md", "h4")),
+		"another kind":  index("notes", gone(entry("notes.md", "h1")), dir(made("Notes.md", ""))),
 	} {
 		if got := caseRenames(local, remote); len(got) != 0 {
 			t.Errorf("%s: got %+v", name, got)
 		}
 	}
 	concurrent := index("notes", entry("notes.md", "h5", "B"))
-	if got := caseRenames(concurrent, remote); len(got) != 0 {
+	if got := caseRenames(concurrent, index("notes", gone(entry("notes.md", "h1")), made("Notes.md", "h2"))); len(got) != 0 {
 		t.Errorf("an edit here the delete hasn't seen: got %+v", got)
 	}
 }

@@ -64,7 +64,18 @@ type Index struct {
 	FolderID string           `json:"folderId"`
 	DeviceID string           `json:"deviceId"`
 	Entries  map[string]Entry `json:"entries"`
+	// Folds is set in the index a device sends when the volume its library
+	// is on folds case: then paths that differ only in case are one file
+	// there, so the index holds at most one that isn't deleted.
+	Folds bool `json:"folds,omitempty"`
 }
+
+// FoldKey folds a slash-separated path the way a case-folding file system
+// does: names that differ only in case share a key. It isn't a full
+// Unicode answer: a volume that also folds normalization can hold two
+// spellings of one name with different keys. But it covers the common APFS
+// case, and apply catches what this misses before a file is replaced.
+func FoldKey(p string) string { return strings.ToLower(p) }
 
 type OpKind int
 

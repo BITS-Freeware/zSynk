@@ -77,6 +77,7 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 		}
 	}
 	var deleted []string
+	var changed []change
 	if prev != nil {
 		for p, old := range prev.Entries {
 			s, ok := seen[p]
@@ -84,7 +85,11 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 				if opts.NoExec {
 					s.Exec = old.Exec && s.Kind == KindFile
 				}
-				next.Entries[p] = evolve(old, s, deviceID, key)
+				e := evolve(old, s, deviceID, key)
+				next.Entries[p] = e
+				if !vector.Equal(e.Vector, old.Vector) {
+					changed = append(changed, change{p, old.Deleted})
+				}
 				delete(seen, p)
 				continue
 			}
@@ -110,14 +115,71 @@ func Advance(prev *Index, deviceID string, scan []ScanItem, opts AdvanceOptions)
 				tomb.By = deviceID
 				next.Entries[p] = tomb
 				deleted = append(deleted, p)
+				changed = append(changed, change{p, false})
 			}
 		}
 	}
 	for p, s := range seen {
 		next.Entries[p] = newFromScan(s, deviceID, key)
+		if !s.Incomplete {
+			changed = append(changed, change{p, true})
+		}
 	}
+	countByName(prev, next, changed, key)
 	sort.Strings(deleted)
 	return next, deleted
+}
+
+// change is a path a scan gave a new version.
+type change struct {
+	path string
+	// made means the path was made by the scan's device: it wasn't in the
+	// index, or was deleted.
+	made bool
+}
+
+// countByName has the new versions a scan made count together where their
+// paths differ only in case, rather than each path on its own. A device
+// whose volume folds case holds one file for all of those names, so it
+// compares versions across them (decision 0033), which takes two things:
+// that no two versions among them have the same count under key, and that a
+// path made here is newer than what this device knew under its other
+// spellings. A rename to another case of a name is then a newer version of
+// the file it renames.
+func countByName(prev, next *Index, changed []change, key string) {
+	if prev == nil || len(prev.Entries) == 0 || len(changed) == 0 {
+		return
+	}
+	known := map[string]vector.Vector{}
+	for _, c := range changed {
+		known[FoldKey(c.path)] = nil
+	}
+	for p, e := range prev.Entries {
+		k := FoldKey(p)
+		if v, ok := known[k]; ok {
+			known[k] = vector.Merge(v, e.Vector)
+		}
+	}
+	// What was made counts last, so a rename is newer than the delete that
+	// is its other half.
+	sort.Slice(changed, func(i, j int) bool {
+		if changed[i].made != changed[j].made {
+			return changed[j].made
+		}
+		return changed[i].path < changed[j].path
+	})
+	for _, c := range changed {
+		k := FoldKey(c.path)
+		e := next.Entries[c.path]
+		if c.made {
+			e.Vector = vector.Merge(e.Vector, known[k])
+		}
+		count := known[k].Get(key) + 1
+		e.Vector = vector.Clone(e.Vector)
+		e.Vector[key] = count
+		next.Entries[c.path] = e
+		known[k] = vector.Merge(known[k], vector.Vector{key: count})
+	}
 }
 
 // underAny reports whether p or one of its parent folders is in set. "."

@@ -514,6 +514,9 @@ func (n *Node) exportIndex(id string) (*reconcile.Index, uint64, error) {
 	}
 	src := n.indexes[id]
 	cp := reconcile.NewIndex(src.FolderID, n.Device.DeviceID)
+	if lib := n.Config.LibraryByID(id); lib != nil {
+		cp.Folds = n.foldsCase(lib.Path)
+	}
 	for k, e := range src.Entries {
 		cp.Entries[k] = e
 	}

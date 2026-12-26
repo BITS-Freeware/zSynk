@@ -1125,25 +1125,19 @@ func (e *Env) log(tx string, st journal.Status, op, rel, hash, note string) erro
 	return nil
 }
 
-// RenameCase follows a peer's rename of from to to, another case of its
-// name in the same folder, on a volume that folds case, where the two
-// names are one file. The file takes its new name. In idx, to takes from's
-// content, with the vector of the delete record idx held for to, or none,
-// so the peer's version at to replaces it as any newer version would; from
-// becomes a delete record whose vector merges from's with gone's, the
-// peer's delete record there.
+// RenameCase gives from, which the index holds as cur, the name to,
+// another case of its name in the same folder, on a volume that folds case,
+// where the two names are one file or folder. A folder takes everything in
+// it along.
 //
-// A from that changed since the scan, or a to that's another file, is left
-// alone with ErrChangedSinceScan. Nothing is copied or replaced, so
-// nothing needs a vault snapshot, and the one rename is atomic.
-func (e *Env) RenameCase(from, to string, gone reconcile.Entry, idx *reconcile.Index) error {
+// A file or package that changed since the scan, or a to that's another
+// file, is left alone with ErrChangedSinceScan. Nothing is copied or
+// replaced, so nothing needs a vault snapshot, and the one rename is
+// atomic. The caller records it in the index.
+func (e *Env) RenameCase(from, to string, cur reconcile.Entry) error {
 	if safepath.Check(from) != nil || safepath.Check(to) != nil || from == to ||
 		path.Dir(from) != path.Dir(to) || !strings.EqualFold(from, to) {
 		return fmt.Errorf("apply: %q to %q isn't a change of case", from, to)
-	}
-	cur, live := liveEntry(idx, from)
-	if _, taken := liveEntry(idx, to); !live || taken {
-		return ErrChangedSinceScan
 	}
 	if err := e.checkParents(from); err != nil {
 		return err
@@ -1166,19 +1160,19 @@ func (e *Env) RenameCase(from, to string, gone reconcile.Entry, idx *reconcile.I
 	if err := e.root.Rename(from, to); err != nil {
 		return err
 	}
-	moved := cur
-	moved.Path = to
-	moved.Vector = vector.New()
-	if old, ok := idx.Entries[to]; ok {
-		moved.Vector = vector.Clone(old.Vector)
+	// Some systems take a rename between two names of one file as done
+	// already, and leave the name as it was.
+	ents, err := fs.ReadDir(e.root.FS(), path.Dir(to))
+	if err != nil {
+		return err
 	}
-	tomb := cur
-	tomb.Deleted = true
-	tomb.Vector = vector.Merge(cur.Vector, gone.Vector)
-	tomb.Meta = gone.Meta
-	idx.Entries[to] = moved
-	idx.Entries[from] = tomb
-	return nil
+	for _, d := range ents {
+		if d.Name() == path.Base(to) {
+			_ = packages.SyncDir(e.root, path.Dir(to))
+			return nil
+		}
+	}
+	return fmt.Errorf("apply: renaming %q to %q left its name as it was", from, to)
 }
 
 // checkParents fails unless every existing folder on the way to rel is a

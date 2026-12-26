@@ -2,6 +2,8 @@
 
 Date: 2026-11-16
 
+Amended by decision 0033: two devices whose volumes both fold case compare names, not spellings. What follows covers a peer whose volume tells case apart.
+
 ## Context
 
 A real-device probe (sender on a case-sensitive APFS volume, receiver on a

@@ -1,22 +1,22 @@
 package engine
 
 import (
+	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
 	"path"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/BITS-Freeware/zSynk/internal/config"
 	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
+	"github.com/BITS-Freeware/zSynk/internal/ignore"
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
 	"github.com/BITS-Freeware/zSynk/internal/vector"
 )
-
-// foldKey folds a slash-separated path the way a case-folding file system
-// does: names that differ only in case share a key. It isn't a full
-// Unicode answer — normalization-insensitive volumes can also hold two
-// spellings of one name — but it covers the common APFS case, and apply
-// catches anything this misses before a file is replaced.
-func foldKey(p string) string { return strings.ToLower(p) }
 
 // foldsCase reports whether the volume holding a library folds case. The
 // answer is probed once per library and process. Callers may hold n.mu, so
@@ -39,12 +39,17 @@ func (n *Node) foldsCase(dir string) bool {
 }
 
 // remoteFor returns remote as this device should see it. On a volume that
-// folds case, paths the index can't hold as named are moved to their
-// conflict names, so a peer's two spellings of one name both arrive instead
-// of one silently replacing the other.
+// folds case, names that differ only in case are one file, so a peer's
+// paths are compared with the files here by those names, whatever case each
+// device gives them.
 func (n *Node) remoteFor(lib *config.Library, local, remote *reconcile.Index) *reconcile.Index {
 	if remote == nil || !n.foldsCase(lib.Path) {
 		return remote
+	}
+	if remote.Folds {
+		if out, ok := respell(local, remote); ok {
+			return out
+		}
 	}
 	return foldAdjust(local, remote)
 }
@@ -53,72 +58,230 @@ func (n *Node) remoteFor(lib *config.Library, local, remote *reconcile.Index) *r
 // deleted there: local's delete record at p is as new as e or newer.
 func stale(local *reconcile.Index, p string, e reconcile.Entry) bool {
 	l, ok := local.Entries[p]
-	return ok && l.Deleted && (vector.Dominates(l.Vector, e.Vector) || vector.Equal(l.Vector, e.Vector))
+	return ok && l.Deleted && atLeast(l.Vector, e.Vector)
 }
 
-// caseRename is a file a peer renamed to another case of its name.
+// atLeast reports whether version a is b or newer.
+func atLeast(a, b vector.Vector) bool {
+	return vector.Dominates(a, b) || vector.Equal(a, b)
+}
+
+// names is what an index holds of one file on a volume that folds case:
+// the entries whose paths differ only in case, by path.
+type names struct {
+	live, incomplete, deleted []string
+}
+
+func (s *names) add(p string, e reconcile.Entry) {
+	switch {
+	case e.Deleted:
+		s.deleted = append(s.deleted, p)
+	case e.Incomplete:
+		s.incomplete = append(s.incomplete, p)
+	default:
+		s.live = append(s.live, p)
+	}
+}
+
+// byName groups idx's paths by the file they name on a volume that folds
+// case.
+func byName(idx *reconcile.Index) map[string]*names {
+	out := make(map[string]*names, len(idx.Entries))
+	for p, e := range idx.Entries {
+		k := reconcile.FoldKey(p)
+		if out[k] == nil {
+			out[k] = &names{}
+		}
+		out[k].add(p, e)
+	}
+	for _, s := range out {
+		sort.Strings(s.live)
+		sort.Strings(s.incomplete)
+		sort.Strings(s.deleted)
+	}
+	return out
+}
+
+// held is the path of the file here that s names, or "": a live one, or
+// else one this device can't read or keeps as a placeholder.
+func (s *names) held() string {
+	switch {
+	case s == nil:
+		return ""
+	case len(s.live) > 0:
+		return s.live[0]
+	case len(s.incomplete) > 0:
+		return s.incomplete[0]
+	}
+	return ""
+}
+
+// newest is the newest of the delete records of s in idx, which holds
+// nothing else of s, as far as version v goes: one newer than v if there is
+// one, or else the first.
+func (s *names) newest(idx *reconcile.Index, v vector.Vector) reconcile.Entry {
+	for _, p := range s.deleted {
+		if e := idx.Entries[p]; vector.Dominates(e.Vector, v) {
+			return e
+		}
+	}
+	return idx.Entries[s.deleted[0]]
+}
+
+// respell rewrites a copy of remote, the index of a device whose volume
+// folds case too, in the spellings this device has. Each device then keeps
+// its own case for a file or folder they spell differently, and what it
+// holds syncs all the same. A name that's only the peer's keeps the peer's
+// spelling, under the folders as they're spelled here.
+//
+// Without this, a file arriving under the peer's spelling of a folder was
+// written into the folder under its name here; the next scan read that as a
+// rename and sent it back, and the two devices took turns deleting and
+// making the file (decision 0033).
+//
+// Versions are compared across the spellings of a name, which holds because
+// each device counts them together (reconcile.Advance).
+//
+// It reports false for an index that holds two live spellings of one name,
+// which no such device sends.
+func respell(local, remote *reconcile.Index) (*reconcile.Index, bool) {
+	if local == nil {
+		local = reconcile.NewIndex("", "")
+	}
+	here, there := byName(local), byName(remote)
+	for _, s := range there {
+		if len(s.live) > 1 {
+			return nil, false
+		}
+	}
+	// A folder's spelling is asked for by everything in it.
+	folders := map[string]string{".": "."}
+	var folder func(p string) string
+	folder = func(p string) string {
+		if to, ok := folders[p]; ok {
+			return to
+		}
+		to := here[reconcile.FoldKey(p)].held()
+		if to == "" {
+			to = path.Join(folder(path.Dir(p)), path.Base(p))
+		}
+		folders[p] = to
+		return to
+	}
+	out := reconcile.NewIndex(remote.FolderID, remote.DeviceID)
+	out.Folds = remote.Folds
+	put := func(p string, e reconcile.Entry) {
+		e.Path = p
+		out.Entries[p] = e
+	}
+	for k, s := range there {
+		ours := here[k]
+		at := ours.held()
+		for _, p := range s.deleted {
+			// Another spelling's delete says nothing of the file here, only
+			// that the record of it here can be brought up to date.
+			if l, ok := local.Entries[p]; ok && l.Deleted {
+				put(p, remote.Entries[p])
+			}
+		}
+		switch {
+		case len(s.live) > 0:
+			p := s.live[0]
+			e := remote.Entries[p]
+			if at == "" {
+				if ours != nil && slices.ContainsFunc(ours.deleted, func(d string) bool { return atLeast(local.Entries[d].Vector, e.Vector) }) {
+					// Deleted here since, under whichever spelling.
+					continue
+				}
+				at = path.Join(folder(path.Dir(p)), path.Base(p))
+			}
+			put(at, e)
+		case at == "":
+		case len(s.incomplete) > 0:
+			// The peer has the file and can't read it, so no older delete
+			// of another spelling applies.
+			put(at, remote.Entries[s.incomplete[0]])
+		default:
+			put(at, s.newest(remote, local.Entries[at].Vector))
+		}
+	}
+	return out, true
+}
+
+// caseRename is a file or folder a peer gave another case of its name.
 type caseRename struct {
+	// from is its path here before any rename, and to its path at the peer.
 	from, to string
-	// gone is the peer's delete record at from.
-	gone reconcile.Entry
 }
 
-// caseRenames finds the files a peer renamed to another case of their
-// names, which a volume that folds case must follow: the peer deleted
-// from, in a version as new as the one here or newer, and holds one live
-// path of from's fold group, to, of the same kind and in the same folder,
-// and from is the only live path of that group here. On such a volume from
-// and to are one file, so a rename not followed reads as the peer's
-// version colliding with from: it arrived as a conflict copy, and from was
-// deleted (the audit's E16).
+// caseRenames finds the files and folders whose case a peer changed, which
+// a volume that folds case must follow: the peer holds one live path for
+// the name, to, in a version newer than the one here and of the same kind,
+// and deleted the spelling this device has. Folders come before what they
+// hold.
 func caseRenames(local, remote *reconcile.Index) []caseRename {
 	if local == nil || remote == nil {
 		return nil
 	}
-	localLive := map[string][]string{}
-	for p, e := range local.Entries {
-		if !e.Deleted && !e.Incomplete {
-			k := foldKey(p)
-			localLive[k] = append(localLive[k], p)
+	// Most syncs have none, so look first for a live path at the peer that
+	// this device lacks and whose name it has.
+	candidates := map[string]*names{}
+	for p, e := range remote.Entries {
+		if e.Deleted || e.Incomplete {
+			continue
+		}
+		if l, ok := local.Entries[p]; !ok || l.Deleted && !atLeast(l.Vector, e.Vector) {
+			candidates[reconcile.FoldKey(p)] = &names{}
 		}
 	}
-	remoteLive := map[string][]string{}
+	if len(candidates) == 0 {
+		return nil
+	}
+	theirs := map[string]*names{}
 	for p, e := range remote.Entries {
-		if !e.Deleted && !e.Incomplete && !stale(local, p, e) {
-			k := foldKey(p)
-			remoteLive[k] = append(remoteLive[k], p)
+		k := reconcile.FoldKey(p)
+		if candidates[k] == nil || !e.Deleted && !e.Incomplete && stale(local, p, e) {
+			continue
+		}
+		if theirs[k] == nil {
+			theirs[k] = &names{}
+		}
+		theirs[k].add(p, e)
+	}
+	for p, e := range local.Entries {
+		if s := candidates[reconcile.FoldKey(p)]; s != nil {
+			s.add(p, e)
 		}
 	}
 	var out []caseRename
-	for k, paths := range localLive {
-		if len(paths) != 1 || len(remoteLive[k]) != 1 {
+	for k, ours := range candidates {
+		s := theirs[k]
+		if len(ours.live) != 1 || s == nil || len(s.live) != 1 {
 			continue
 		}
-		from, to := paths[0], remoteLive[k][0]
-		l := local.Entries[from]
-		gone, ok := remote.Entries[from]
-		if !ok || !gone.Deleted || !vector.Dominates(gone.Vector, l.Vector) {
+		from, to := ours.live[0], s.live[0]
+		l, r := local.Entries[from], remote.Entries[to]
+		if path.Base(from) == path.Base(to) || r.Kind != l.Kind || !vector.Dominates(r.Vector, l.Vector) {
 			continue
 		}
-		if to == from || path.Dir(to) != path.Dir(from) || remote.Entries[to].Kind != l.Kind {
+		if !slices.ContainsFunc(s.deleted, func(p string) bool { return path.Base(p) == path.Base(from) }) {
 			continue
 		}
-		if l.Kind == reconcile.KindDir {
-			// A folder's change of case renames every path under it, which
-			// this doesn't follow yet.
-			continue
-		}
-		out = append(out, caseRename{from: from, to: to, gone: gone})
+		out = append(out, caseRename{from: from, to: to})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].from < out[j].from })
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := strings.Count(out[i].from, "/"), strings.Count(out[j].from, "/"); a != b {
+			return a < b
+		}
+		return out[i].from < out[j].from
+	})
 	return out
 }
 
-// followCaseRenamesLocked renames here the files a peer renamed to another
-// case of their names, when the library's volume folds case (see
-// caseRenames), so the peer's version then arrives at the new name as any
-// newer version does. A rename it can't follow, because the file changed
-// since the scan, is left to the usual handling, which keeps both versions.
+// followCaseRenamesLocked gives the files and folders whose case a peer
+// changed their new names here, when the library's volume folds case (see
+// caseRenames), so the peer's versions then arrive as any newer versions
+// do. One it can't follow keeps its name here, and syncs under it.
 func (n *Node) followCaseRenamesLocked(lib *config.Library, local, remote *reconcile.Index) error {
 	if remote == nil || !n.foldsCase(lib.Path) {
 		return nil
@@ -132,27 +295,168 @@ func (n *Node) followCaseRenamesLocked(lib *config.Library, local, remote *recon
 		return err
 	}
 	defer done()
-	followed := 0
+	ig := ignorer(lib)
+	keep, ignored := unmovable(local, remote)
+	// now is where each path renamed so far is, by its path in the index.
+	now := map[string]string{}
 	for _, r := range renames {
-		if err := env.RenameCase(r.from, r.to, r.gone, local); err != nil {
-			n.Log.Warn("couldn't follow a change of case", "library", lib.ID, "from", r.from, "to", r.to, "err", err)
+		from := whereNow(now, r.from)
+		if path.Dir(from) != path.Dir(r.to) || keep[r.from] {
+			// In a folder the two devices spell differently, or one that
+			// can't move.
 			continue
 		}
-		followed++
+		err := sameIgnored(ig, lib.Path, from, r.to)
+		for _, p := range ignored {
+			if rest, ok := strings.CutPrefix(p, r.from+"/"); ok && err == nil && !ig.Match(r.to+"/"+rest, false) {
+				err = fmt.Errorf("%w: %s", errIgnoreCase, p)
+			}
+		}
+		if err == nil {
+			err = env.RenameCase(from, r.to, local.Entries[r.from])
+		}
+		if err != nil {
+			n.Log.Warn("couldn't follow a change of case", "library", lib.ID, "from", from, "to", r.to, "err", err)
+			continue
+		}
+		now[r.from] = r.to
 	}
-	if followed == 0 {
+	if len(now) == 0 {
 		return nil
 	}
-	n.Log.Info("followed changes of case", "library", lib.ID, "count", followed)
+	moveEntries(local, remote, now, n.Device.DeviceID, n.binds[lib.ID].Replica)
+	n.Log.Info("followed changes of case", "library", lib.ID, "count", len(now))
 	return n.saveIndex(local)
 }
 
-// foldAdjust rewrites a copy of remote for a case-folding volume:
+// unmovable returns the folders that keep their names here whatever a peer
+// calls them, because they hold a path this device can't read or keeps as a
+// placeholder and that the peer hasn't deleted there: a rename records a
+// delete of the old path, and with no content to send for the new one,
+// peers would be left without the file. It also lists the paths whose
+// content the library ignores here.
+func unmovable(local, remote *reconcile.Index) (keep map[string]bool, ignored []string) {
+	keep = map[string]bool{}
+	for p, e := range local.Entries {
+		if e.Deleted || !e.Incomplete || len(e.Vector) == 0 {
+			continue
+		}
+		if e.Ignored {
+			ignored = append(ignored, p)
+		}
+		if r, ok := remote.Entries[p]; ok && r.Deleted && vector.Dominates(r.Vector, e.Vector) {
+			continue
+		}
+		for d := path.Dir(p); d != "." && !keep[d]; d = path.Dir(d) {
+			keep[d] = true
+		}
+	}
+	return keep, ignored
+}
+
+// whereNow is where p is once the renames in now are done: they give the
+// new path of a renamed file or folder, and what a folder holds goes along.
+func whereNow(now map[string]string, p string) string {
+	if to, ok := now[p]; ok || p == "." {
+		return cmp.Or(to, p)
+	}
+	return path.Join(whereNow(now, path.Dir(p)), path.Base(p))
+}
+
+// errIgnoreCase means an ignore pattern matches one spelling of a name and
+// not the other.
+var errIgnoreCase = errors.New("engine: an ignore pattern tells the two spellings apart")
+
+// sameIgnored checks that what the library ignores at from in root, and in
+// it if it's a folder, is ignored at to as well, and nothing else is.
+// Patterns match by case, so without this a change of a folder's case could
+// start to sync a file the user ignores, or stop syncing one.
+func sameIgnored(ig *ignore.Matcher, root, from, to string) error {
+	return filepath.WalkDir(filepath.Join(root, filepath.FromSlash(from)), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		old := filepath.ToSlash(rel)
+		was := ig.Match(old, d.IsDir())
+		if was != ig.Match(to+strings.TrimPrefix(old, from), d.IsDir()) {
+			return fmt.Errorf("%w: %s", errIgnoreCase, old)
+		}
+		if was && d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+}
+
+// moveEntries records the renames in now in idx, for the files and folders
+// renamed and all a renamed folder holds. The old path becomes a delete
+// record. Where the peer had seen the version here and deleted it at that
+// path, the rename is the peer's: the entry keeps its version, and what the
+// peer has at the new name is newer. Anything else, such as a file the peer
+// doesn't have yet, was renamed by this device just now, and gets a new
+// version of its own, as if a scan had found it.
+func moveEntries(idx, remote *reconcile.Index, now map[string]string, deviceID, replica string) {
+	moves := map[string]string{}
+	for p, e := range idx.Entries {
+		if e.Deleted {
+			continue
+		}
+		if to := whereNow(now, p); to != p {
+			moves[p] = to
+		}
+	}
+	known := map[string]vector.Vector{}
+	for p := range moves {
+		known[reconcile.FoldKey(p)] = nil
+	}
+	for p, e := range idx.Entries {
+		k := reconcile.FoldKey(p)
+		if v, ok := known[k]; ok {
+			known[k] = vector.Merge(v, e.Vector)
+		}
+	}
+	for from := range moves {
+		cur, to := idx.Entries[from], moves[from]
+		moved := cur
+		moved.Path = to
+		delete(idx.Entries, from)
+		if len(cur.Vector) == 0 {
+			// Never held here, so there's no version to delete.
+			idx.Entries[to] = moved
+			continue
+		}
+		// The record keeps every count known for the name, such as those of
+		// a record at the new path, which the entry there replaces.
+		gone := cur
+		gone.Deleted, gone.Incomplete, gone.Ignored = true, false, false
+		gone.Vector = known[reconcile.FoldKey(from)]
+		if r, ok := remote.Entries[from]; ok && r.Deleted && vector.Dominates(r.Vector, cur.Vector) {
+			gone.Vector = vector.Merge(gone.Vector, r.Vector)
+			gone.Meta = r.Meta
+		} else {
+			gone.Vector = vector.Clone(gone.Vector).Bump(replica)
+			gone.By = deviceID
+			moved.Vector = gone.Vector.Bump(replica)
+			moved.By = deviceID
+		}
+		idx.Entries[from] = gone
+		idx.Entries[to] = moved
+	}
+}
+
+// foldAdjust rewrites a copy of remote, the index of a device whose volume
+// tells case apart, for one that folds it:
 //
 //   - A remote path that isn't here but folds onto one live local path is
 //     renamed to that path, so the two versions are compared as what they
 //     are: versions of the same file, which reconcile resolves by vector,
 //     with a conflict copy for the loser.
+//   - A remote delete of another spelling, newer than the live local path
+//     and with nothing else live in its fold group, deletes that path.
 //   - A remote version at a path local deleted in a newer version is left
 //     where it is, for reconcile to pass over: it's old, not a collision.
 //   - Of the distinct live paths left in a fold group, the one a live local
@@ -182,12 +486,12 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 		if e.Deleted || e.Incomplete {
 			continue
 		}
-		k := foldKey(p)
+		k := reconcile.FoldKey(p)
 		localPath[k] = p
 		localCount[k]++
 	}
 	for p := range remote.Entries {
-		remoteCount[foldKey(p)]++
+		remoteCount[reconcile.FoldKey(p)]++
 	}
 
 	// Alias: when this volume folds, a remote path that isn't here but
@@ -196,7 +500,7 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 	// exactly one remote entry and one local path; anything richer is left
 	// for the rewrite below.
 	for p, e := range out.Entries {
-		k := foldKey(p)
+		k := reconcile.FoldKey(p)
 		if _, here := local.Entries[p]; here || localCount[k] != 1 || remoteCount[k] != 1 {
 			continue
 		}
@@ -209,13 +513,28 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 		out.Entries[to] = e
 	}
 
+	// A peer that deleted a file under another spelling than the one here,
+	// in a newer version, and holds nothing else of its name, deleted this
+	// file.
+	for k, s := range byName(out) {
+		if localCount[k] != 1 || len(s.live)+len(s.incomplete) > 0 {
+			continue
+		}
+		to := localPath[k]
+		v := local.Entries[to].Vector
+		if e := s.newest(out, v); e.Path != to && vector.Dominates(e.Vector, v) {
+			e.Path = to
+			out.Entries[to] = e
+		}
+	}
+
 	// Rewrite the losers of each fold group.
 	groups := map[string][]string{}
 	for p, e := range out.Entries {
 		if e.Deleted || e.Incomplete || stale(local, p, e) {
 			continue
 		}
-		k := foldKey(p)
+		k := reconcile.FoldKey(p)
 		groups[k] = append(groups[k], p)
 	}
 	localHeld := map[string]bool{}
@@ -224,7 +543,7 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 			continue
 		}
 		localHeld[p] = true
-		k := foldKey(p)
+		k := reconcile.FoldKey(p)
 		if _, ok := groups[k]; ok {
 			groups[k] = append(groups[k], p)
 		}
