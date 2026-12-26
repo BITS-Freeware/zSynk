@@ -416,6 +416,7 @@ func (n *Node) checkRollbackLocked(id string, remote *reconcile.Index) error {
 	old := b.Replica
 	b.Replica = n.newReplica()
 	next := reconcile.NewIndex(local.FolderID, local.DeviceID)
+	next.Folds = local.Folds
 	for path, e := range local.Entries {
 		if e.Vector.Get(old) > 0 && (e.By == "" || e.By == n.Device.DeviceID) {
 			v := vector.Clone(e.Vector)

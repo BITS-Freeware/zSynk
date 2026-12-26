@@ -64,9 +64,9 @@ type Index struct {
 	FolderID string           `json:"folderId"`
 	DeviceID string           `json:"deviceId"`
 	Entries  map[string]Entry `json:"entries"`
-	// Folds is set in the index a device sends when the volume its library
-	// is on folds case: then paths that differ only in case are one file
-	// there, so the index holds at most one that isn't deleted.
+	// Folds is set when the volume the library is on folds case: then paths
+	// that differ only in case are one file, so the index holds at most one
+	// of them that isn't deleted.
 	Folds bool `json:"folds,omitempty"`
 }
 
@@ -76,6 +76,29 @@ type Index struct {
 // spellings of one name with different keys. But it covers the common APFS
 // case, and apply catches what this misses before a file is replaced.
 func FoldKey(p string) string { return strings.ToLower(p) }
+
+// Spellings returns the live paths in idx, by FoldKey, that differ only in
+// case from one of the paths given. Where the volume tells case apart, no
+// path does, and it returns nil.
+func (idx *Index) Spellings(paths ...string) map[string]string {
+	if !idx.Folds {
+		return nil
+	}
+	want := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		want[FoldKey(p)] = true
+	}
+	out := map[string]string{}
+	for p, e := range idx.Entries {
+		if e.Deleted || e.Incomplete {
+			continue
+		}
+		if k := FoldKey(p); want[k] {
+			out[k] = p
+		}
+	}
+	return out
+}
 
 type OpKind int
 
@@ -206,14 +229,19 @@ func Reconcile(local, remote *Index) []Op {
 // Both devices see the same two indexes, so they place the copy alike.
 func placeCopies(ops []Op, local, remote *Index) []Op {
 	at := make(map[string]int, len(ops))
-	conflicts := false
+	var names []string
 	for i, op := range ops {
 		at[op.Path] = i
-		conflicts = conflicts || op.Kind == OpConflict
+		if op.Kind == OpConflict {
+			names = append(names, ConflictPaths(op.Path, op.ConflictHash)...)
+		}
 	}
-	if !conflicts {
+	if len(names) == 0 {
 		return ops
 	}
+	// A copy here may have its name in another case, as when the file it's
+	// a copy of had its own changed since.
+	here := local.Spellings(names...)
 	drop := map[int]bool{}
 	for i := range ops {
 		op := &ops[i]
@@ -222,6 +250,9 @@ func placeCopies(ops []Op, local, remote *Index) []Op {
 		}
 		placed := false
 		for _, name := range ConflictPaths(op.Path, op.ConflictHash) {
+			if p, ok := here[FoldKey(name)]; ok {
+				name = p
+			}
 			j, changes := at[name]
 			if changes && ops[j].Kind == OpConflict {
 				continue

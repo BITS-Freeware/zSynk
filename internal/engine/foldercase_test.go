@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/BITS-Freeware/zSynk/internal/fsmeta"
 	"github.com/BITS-Freeware/zSynk/internal/reconcile"
@@ -234,4 +235,30 @@ func TestRespellTakesTheSpellingsHere(t *testing.T) {
 	if _, ok := respell(local, index("notes", entry("x.md", "h1"), entry("X.md", "h2"))); ok {
 		t.Fatal("took two live spellings of one name")
 	}
+}
+
+// A conflict copy keeps the case its name had when the file's own is
+// changed. When the same content loses again, the copy is found under it.
+func TestAConflictSettlesWhenItsCopysNameDiffersInCase(t *testing.T) {
+	if !fsmeta.FoldsCase(t.TempDir()) {
+		t.Skip("needs a volume that folds case, as Macs have")
+	}
+	a, b, dirA, dirB := pairedLibrary(t)
+	writeFile(t, dirA, "Note.md", "one")
+	must(t, SyncOnce(a, b, "notes"))
+	copyOf := reconcile.ConflictPath("NOTE.md", b.Index("notes").Entries["Note.md"].Hash)
+	writeFile(t, dirA, copyOf, "one")
+	must(t, SyncOnce(a, b, "notes"))
+	writeFile(t, dirA, "Note.md", "two")
+	must(t, SyncOnce(a, b, "notes"))
+
+	// "one" is written again on one Mac while the other makes a newer edit.
+	writeFile(t, dirA, "Note.md", "one")
+	touch(t, dirA, "Note.md", time.Now().Add(-time.Hour))
+	writeFile(t, dirB, "Note.md", "three")
+	must(t, SyncOnce(a, b, "notes"))
+	want := map[string]string{"Note.md": "three", copyOf: "one"}
+	wantFiles(t, "the first Mac", dirA, want)
+	wantFiles(t, "the second Mac", dirB, want)
+	wantQuiet(t, a, b)
 }

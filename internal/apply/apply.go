@@ -457,7 +457,12 @@ func (e *Env) claimedBy(rel string, st fs.FileInfo, idx *reconcile.Index) string
 func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconcile.Index, why string) error {
 	dst := ""
 	var there reconcile.Entry
-	for _, name := range reconcile.ConflictPaths(rel, want.hash) {
+	names := reconcile.ConflictPaths(rel, want.hash)
+	here := idx.Spellings(names...)
+	for _, name := range names {
+		if p, ok := here[reconcile.FoldKey(name)]; ok {
+			name = p
+		}
 		ent, live := liveEntry(idx, name)
 		same := ent.Hash == want.hash && ent.Kind == want.kind
 		if live && !same {

@@ -468,6 +468,7 @@ func (n *Node) scanLocked(id string) (res *scan.Result, err error) {
 		n.publish("scan", id, "", "warning", "can't read "+fmt.Sprint(len(res.Errors))+" files; the first is "+res.Errors[0])
 	}
 	next.FolderID = id
+	next.Folds = n.foldsCase(lib.Path)
 	n.indexes[id] = next
 	n.scans[id] = res
 	n.held[id] = held
@@ -514,9 +515,7 @@ func (n *Node) exportIndex(id string) (*reconcile.Index, uint64, error) {
 	}
 	src := n.indexes[id]
 	cp := reconcile.NewIndex(src.FolderID, n.Device.DeviceID)
-	if lib := n.Config.LibraryByID(id); lib != nil {
-		cp.Folds = n.foldsCase(lib.Path)
-	}
+	cp.Folds = src.Folds
 	for k, e := range src.Entries {
 		cp.Entries[k] = e
 	}

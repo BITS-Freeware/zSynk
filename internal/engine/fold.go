@@ -587,6 +587,13 @@ func foldAdjust(local, remote *reconcile.Index) *reconcile.Index {
 				continue
 			}
 			to := reconcile.ConflictPath(keeper, e.Hash)
+			if q, here := localPath[reconcile.FoldKey(to)]; here && q != to {
+				if c := local.Entries[q]; c.Hash == e.Hash && c.Kind == e.Kind {
+					delete(out.Entries, p)
+					continue
+				}
+				to = q
+			}
 			if there, taken := out.Entries[to]; taken && !there.Deleted && !there.Incomplete {
 				if there.Hash == e.Hash && there.Kind == e.Kind {
 					delete(out.Entries, p)
