@@ -53,6 +53,7 @@ func TestSyncState(t *testing.T) {
 		{Name: "iPhone", LastSync: now.Add(-90 * time.Second)}:                                          "iPhone: synced 1m30s ago",
 		{Name: "iPhone", LastSync: now.Add(-time.Hour), Failures: 2, RetryAt: now.Add(7 * time.Second)}: "iPhone: synced 1h0m0s ago; failing (2 in a row), next try in 7s",
 		{Name: "iPhone", Failures: 1, RetryAt: now.Add(-time.Second)}:                                   "iPhone: hasn't synced since synk serve started; failing (1 in a row), next try soon",
+		{Name: "iPhone", Failures: 4, Error: "it isn't paired any more", Unpaired: true}:                "iPhone: it isn't paired any more",
 	} {
 		if got := syncState(d, now); got != want {
 			t.Errorf("syncState(%+v) = %q; want %q", d, got, want)

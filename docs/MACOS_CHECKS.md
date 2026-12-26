@@ -50,8 +50,11 @@ and silently drop the other.
   at a conflict name borrowed from the keeper's spelling.
 - `internal/apply/apply.go` keeps the backstop: a set that would
   silently replace another entry's file becomes a conflict copy.
-- A peer's change of case in a file's name is followed as a rename,
-  not read as a collision (decision 0028, the 2026-12-17 audit's E16).
+- A peer's change of case in the name of a file or folder is followed
+  as a rename, not read as a collision, and two Macs that spell a name
+  in different case keep a spelling each (decision 0033, which completes
+  the 2026-12-17 audit's E16). CI's macOS job runs those tests, random
+  histories among them, on a volume that folds case.
 - `docs/decisions/0003-fold-aware-case-collisions.md` records the
   design and the convergence proof.
 

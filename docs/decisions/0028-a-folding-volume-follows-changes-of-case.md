@@ -2,6 +2,8 @@
 
 Date: 2026-12-17
 
+Amended by decision 0033, which follows a change of case in a folder's name too, and replaces how a rename is told and recorded.
+
 ## Context
 
 On a peer, renaming `notes.md` to `Notes.md` is a delete of `notes.md` and a new file at `Notes.md`. On a volume that folds case, the two names are one file, and decision 0003 treated the new name as a second spelling colliding with the file here. The 2026-12-17 audit guessed this left a needless conflict copy (E16); probes found it worse:

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -62,6 +63,7 @@ func (n *Node) acceptJoin(p config.Peer, binding []byte, proof string) (pairing.
 	}
 	n.offer = nil
 	_ = pairing.ClearPending(n.DataDir)
+	n.forgetFailuresLocked(p.DeviceID)
 	n.Log.Info("paired", "device", p.Name, "id", p.DeviceID)
 	return *o, nil
 }
@@ -274,6 +276,9 @@ type syncMark struct {
 	failures int
 	err      string
 	failedAt time.Time
+	// unpaired says the device answered that it isn't paired with this one
+	// any more. It stands until a sync works or the two pair again.
+	unpaired bool
 }
 
 // After a session fails, the library waits retryMin to sync with the
@@ -306,11 +311,23 @@ func (n *Node) recordSync(deviceID, libID string, gen uint64, err error) {
 		n.synced[k] = syncMark{gen: gen, at: time.Now()}
 	} else {
 		m.failures++
-		m.err, m.failedAt = err.Error(), time.Now()
+		m.failedAt = time.Now()
+		if m.unpaired {
+			// Nothing syncs until the two pair again, whatever this try
+			// failed with, and the user has been told.
+			n.synced[k] = m
+			n.mu.Unlock()
+			n.Log.Debug("unpaired there", "library", libID, "device", name, "err", err)
+			return
+		}
+		m.err, m.unpaired = err.Error(), errors.Is(err, ErrUnpairedThere)
 		n.synced[k] = m
 	}
 	n.mu.Unlock()
 	switch {
+	case m.unpaired && err != nil:
+		n.Log.Warn("the other device unpaired this one", "library", libID, "device", name)
+		n.publish("sync", libID, name, "warning", name+" doesn't sync any more: "+err.Error())
 	case err != nil:
 		n.Log.Warn("sync failed", "library", libID, "device", name, "failures", m.failures, "retryIn", retryAfter(m.failures), "err", err)
 		n.publish("sync", libID, name, "warning", "syncing with "+name+" failed: "+peerText(err.Error()))
@@ -319,6 +336,16 @@ func (n *Node) recordSync(deviceID, libID string, gen uint64, err error) {
 		n.publish("sync", libID, name, "info", "syncing with "+name+" works again")
 	default:
 		n.Log.Debug("synced", "library", libID, "device", name)
+	}
+}
+
+// forgetFailuresLocked has every library that failed to sync with a device
+// sync with it again right away, as it was just paired.
+func (n *Node) forgetFailuresLocked(deviceID string) {
+	for k, m := range n.synced {
+		if k.device == deviceID && m.failures > 0 {
+			delete(n.synced, k)
+		}
 	}
 }
 

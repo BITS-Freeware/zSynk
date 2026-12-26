@@ -42,6 +42,7 @@ func checkRemote(idx *reconcile.Index, folderID string) (*reconcile.Index, []str
 		return nil, nil, fmt.Errorf("engine: peer index has %d entries, limit %d", len(idx.Entries), maxRemoteEntries)
 	}
 	out := reconcile.NewIndex(idx.FolderID, idx.DeviceID)
+	out.Folds = idx.Folds
 	var dropped []string
 	for key, e := range idx.Entries {
 		if err := checkRemoteEntry(key, &e); err != nil {

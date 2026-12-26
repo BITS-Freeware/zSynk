@@ -139,7 +139,14 @@ struct DevicesPane: View {
             if let s = model.status {
                 ForEach(s.peers) { p in
                     HStack {
-                        Label(p.name, systemImage: "iphone")
+                        VStack(alignment: .leading) {
+                            Label(p.name, systemImage: "iphone")
+                            if s.isUnpaired(by: p) {
+                                Text("It has unpaired this Mac. Pair the two again, or unpair it here.")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
                         Spacer()
                         PeerLibrariesMenu(peer: p)
                         Button("Unpair…") { unpairing = p }

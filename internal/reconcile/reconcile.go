@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"cmp"
 	"path"
 	"path/filepath"
 	"sort"
@@ -64,6 +65,48 @@ type Index struct {
 	FolderID string           `json:"folderId"`
 	DeviceID string           `json:"deviceId"`
 	Entries  map[string]Entry `json:"entries"`
+	// Folds is set when the volume the library is on folds case: then paths
+	// that differ only in case are one file, so the index holds at most one
+	// of them that isn't deleted.
+	Folds bool `json:"folds,omitempty"`
+}
+
+// FoldKey folds a slash-separated path the way a case-folding file system
+// does: names that differ only in case share a key. It isn't a full
+// Unicode answer: a volume that also folds normalization can hold two
+// spellings of one name with different keys. But it covers the common APFS
+// case, and apply catches what this misses before a file is replaced.
+func FoldKey(p string) string { return strings.ToLower(p) }
+
+// Name is what an index holds under one name, whatever its case.
+type Name struct {
+	// Live is the path that isn't deleted, or "".
+	Live string
+	// Seen merges the versions of every path, deletes included.
+	Seen vector.Vector
+}
+
+// Named returns what idx holds under the names of the paths given, by
+// FoldKey. It's for a library on a volume that folds case. Elsewhere paths
+// that differ in case are files of their own.
+func (idx *Index) Named(paths ...string) map[string]Name {
+	out := make(map[string]Name, len(paths))
+	for _, p := range paths {
+		out[FoldKey(p)] = Name{}
+	}
+	for p, e := range idx.Entries {
+		k := FoldKey(p)
+		n, ok := out[k]
+		if !ok {
+			continue
+		}
+		if !e.Deleted && !e.Incomplete {
+			n.Live = p
+		}
+		n.Seen = vector.Merge(n.Seen, e.Vector)
+		out[k] = n
+	}
+	return out
 }
 
 type OpKind int
@@ -195,13 +238,21 @@ func Reconcile(local, remote *Index) []Op {
 // Both devices see the same two indexes, so they place the copy alike.
 func placeCopies(ops []Op, local, remote *Index) []Op {
 	at := make(map[string]int, len(ops))
-	conflicts := false
+	var names []string
 	for i, op := range ops {
 		at[op.Path] = i
-		conflicts = conflicts || op.Kind == OpConflict
+		if op.Kind == OpConflict {
+			names = append(names, ConflictPaths(op.Path, op.ConflictHash)...)
+		}
 	}
-	if !conflicts {
+	if len(names) == 0 {
 		return ops
+	}
+	// A copy may have its name in another case, as when the file it's a copy
+	// of had its own changed since.
+	var here, there map[string]Name
+	if local.Folds {
+		here, there = local.Named(names...), remote.Named(names...)
 	}
 	drop := map[int]bool{}
 	for i := range ops {
@@ -211,6 +262,8 @@ func placeCopies(ops []Op, local, remote *Index) []Op {
 		}
 		placed := false
 		for _, name := range ConflictPaths(op.Path, op.ConflictHash) {
+			ours, theirs := here[FoldKey(name)], there[FoldKey(name)]
+			name = cmp.Or(ours.Live, theirs.Live, name)
 			j, changes := at[name]
 			if changes && ops[j].Kind == OpConflict {
 				continue
@@ -231,7 +284,9 @@ func placeCopies(ops []Op, local, remote *Index) []Op {
 			op.ConflictPath = name
 			op.ConflictVector = vector.Merge(l.Vector, r.Vector)
 			if !live || len(op.ConflictVector) == 0 {
-				op.ConflictVector = CopyVector(op.ConflictVector, op.ConflictHash)
+				// Newer than any delete of the name, in whichever case.
+				seen := vector.Merge(ours.Seen, theirs.Seen)
+				op.ConflictVector = CopyVector(vector.Merge(op.ConflictVector, seen), op.ConflictHash)
 			}
 			if changes {
 				drop[j] = true
@@ -267,7 +322,10 @@ func CopyVector(v vector.Vector, hash string) vector.Vector {
 func reconcilePair(l Entry, hasL bool, r Entry) (Op, bool) {
 	if !hasL {
 		if r.Deleted {
-			return Op{}, false
+			// Nothing to delete, but the record is kept and passed on. A
+			// device without it can't tell an old version from one newer
+			// than the delete, or make a conflict copy that outlives it.
+			return Op{Kind: OpMergeVector, Path: r.Path, KindFile: r.Kind, Hash: r.Hash, Size: r.Size, Deleted: true, Vector: vector.Clone(r.Vector), Meta: r.Meta}, true
 		}
 		return set(r, vector.Clone(r.Vector)), true
 	}

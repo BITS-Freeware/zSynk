@@ -36,6 +36,7 @@ A device's ID, such as `QQKX-AHEH-BZYC-WDA9`, is the first 80 bits of the SHA-25
 | `size` | `index`, `want`, `blob` | The length of the body that follows |
 | `offset` | `blob` | How many bytes of the blob the receiver already holds, so the body starts there. Absent when the transfer starts from the first byte |
 | `error` | `error` | Why the sender stopped. It's shown to the user, cleaned to one line of at most 200 printable characters |
+| `code` | `error` | A reason the receiver acts on. `not-paired` answers the `hello` of a device the sender isn't paired with, or no longer is; the receiver then tells its user, rather than report one more failed sync. Other errors have none |
 
 | Kind | Body | Sent |
 | --- | --- | --- |
@@ -168,6 +169,7 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 {
   "folderId": "obsidian",
   "deviceId": "QQKX-AHEH-BZYC-WDA9",
+  "folds": true,
   "entries": {
     "Daily/2026-10-07.md": {
       "path": "Daily/2026-10-07.md",
@@ -199,9 +201,11 @@ Wants and blobs follow these rules. A device that breaks one ends the session.
 
 A package's manifest is a blob too: `{"kind":"package","files":[{"path":…,"hash":…,"size":…}],"dirs":[…],"links":[{"path":…,"target":…}]}`, as Go's `encoding/json` writes it. The package's hash is the SHA-256 of those bytes. `files` are its regular files, `dirs` its empty folders, and `links` its symbolic links, each list sorted by path; `dirs` and `links` are left out when empty, so a package without them hashes as it did before they were recorded. A link's target is relative and names no `.` or `..` step, so it stays inside the package; a package holding any other link isn't synced. Nothing is listed inside a file, a link, or a listed folder ([decision 0024](decisions/0024-packages-keep-their-folders-and-links.md)).
 
+`folds` is set when the volume the library is on folds case, as a Mac's usually does, and left out otherwise. Such a device holds one file for all paths that differ only in case, so its index has at most one of them that isn't a tombstone. A count in `vector` is one more than the highest the device knew under its key for any path that differs from this one only in case, and a path a device makes also starts from the versions it knew for those it has deleted, so versions can be compared across the spellings of a name ([decision 0033](decisions/0033-names-that-differ-in-case-are-one-file.md)).
+
 Every folder in a library has an entry of its own, so an empty folder syncs and a folder stays where it is when what it held is deleted. A folder entry says only that the folder is there, or was deleted: it has no `hash`, `size`, `parts`, or `exec`, its `mtime` is 0, and its version changes when the folder is made or deleted, not when what it holds changes. A device drops a folder entry that has content fields, or whose name it would read as a package. Packages stay single entries; the folders inside them are in their manifests ([decision 0030](decisions/0030-folders-sync-as-paths-of-their-own.md)).
 
-A device reads at most 1,048,576 entries and 512 MiB of index. It also reads at most 65,536 parts per package, 256 keys per vector, 64 characters per vector key or device ID, and counters up to 2^53. Entries that break a rule are dropped. Dropping an entry never deletes anything, because a path missing from an index is never treated as deleted. An index whose entries are over the limit is refused whole. A device keeps the tombstone of every delete it knows of, so deletes count toward the limit too ([decision 0025](decisions/0025-delete-records-are-kept.md)).
+A device reads at most 1,048,576 entries and 512 MiB of index. It also reads at most 65,536 parts per package, 256 keys per vector, 64 characters per vector key or device ID, and counters up to 2^53. Entries that break a rule are dropped. Dropping an entry never deletes anything, because a path missing from an index is never treated as deleted. An index whose entries are over the limit is refused whole. A device keeps the tombstone of every delete it knows of, including those of paths it never had, so deletes count toward the limit too ([decision 0025](decisions/0025-delete-records-are-kept.md)).
 
 A device never counts under a replica key that may already have been used. It starts a new replica key when it starts a library's history over: the library is added on a folder its kept index doesn't describe, or its index is missing or damaged, or comes from a data folder that was restored from a backup or copied. Its old keys stay in the vectors it already sent. When a peer's index holds a count under the device's current key that is higher than its own index has for that path, the device's index went back, from a backup or a disk image. It then starts a new replica key, gives each version it made a first count under the new key in place of its count under the old one, and ends the session with an error before anything is applied; the next session runs on the new key. Peers need nothing new for any of this: to them a replica key is one more vector key ([decision 0019](decisions/0019-an-index-is-bound-to-its-folder-and-data-folder.md)).
 
@@ -209,7 +213,7 @@ A device never counts under a replica key that may already have been used. It st
 
 - Version vectors decide which version is newer. A newer version replaces an older one, and a delete replaces a version only if the delete's vector is newer.
 - Changing a file's content or executable bit makes a new version. Changing only its time doesn't, so a touch doesn't sync.
-- On a volume that folds case, a peer's rename of a file to another case of its name is followed as a rename when the peer had seen the version here, so it never makes a conflict copy ([decision 0028](decisions/0028-a-folding-volume-follows-changes-of-case.md)).
+- On a volume that folds case, a peer's change of case in the name of a file or folder is followed as a rename when the peer had seen the version here, so it never makes a conflict copy. Two devices whose indexes both have `folds` set compare names without regard to case, so each may spell one its own way ([decision 0033](decisions/0033-names-that-differ-in-case-are-one-file.md)).
 - When two versions are concurrent and their content differs, both devices keep both. The winner stays at the path, and the other version goes to `<name>.synk-conflict-<first 8 hex digits of its hash><extension>`. The winner is the version modified later, then the one made by the device whose ID sorts last, then the smaller hash. The time only picks the winner; it never decides which version is newer.
 - A conflict copy is a file of its own, with a version of its own. If its name holds other content, such as a copy someone edited, it goes to the name with 16 digits of the hash, or with all 64. A name is cut to fit in 255 bytes. A copy made where an earlier one was deleted is newer than that delete ([decision 0031](decisions/0031-conflict-copies-are-files-of-their-own.md)).
 - A path that a device ignored and then stops ignoring, and doesn't have, isn't a delete: the device takes the peer's version again ([decision 0015](decisions/0015-selective-sync-is-per-device-ignore-patterns.md)).

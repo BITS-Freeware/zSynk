@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/BITS-Freeware/zSynk/internal/config"
 )
@@ -185,4 +187,65 @@ func TestUnpairingALibrarysLastDeviceSharesItWithNoOne(t *testing.T) {
 	if got.ShareAll || len(got.ShareWith) != 0 {
 		t.Fatalf("the library shares with all devices %v, or with %q; want no device", got.ShareAll, got.ShareWith)
 	}
+}
+
+// A device that was unpaired from the other end says so in its status, once,
+// instead of failing with the same refusal at every try, and syncs again as
+// soon as the two pair again.
+func TestADeviceKnowsItWasUnpaired(t *testing.T) {
+	a, b := openNode(t, "Studio Mac"), openNode(t, "Laptop")
+	addrA := listen(t, a)
+	joinOffer(t, b, addrA, offer(t, a), a.Fingerprint())
+	dirA, dirB := library(t, a, "notes"), library(t, b, "notes")
+	writeFile(t, dirA, "a.md", "a")
+	must(t, b.SyncWith(addrA, "notes"))
+	status := func() DeviceSync {
+		t.Helper()
+		d := b.Status().Libraries[0].Devices
+		if len(d) != 1 {
+			t.Fatalf("devices %+v", d)
+		}
+		return d[0]
+	}
+	if status().Unpaired {
+		t.Fatal("unpaired before anyone unpaired it")
+	}
+
+	events, cancel := b.Subscribe()
+	defer cancel()
+	must(t, a.Unpair(b.Device.DeviceID))
+	for range 3 {
+		if err := b.SyncWith(addrA, "notes"); !errors.Is(err, ErrUnpairedThere) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if d := status(); !d.Unpaired || d.Error != ErrUnpairedThere.Error() {
+		t.Fatalf("status %+v", d)
+	}
+	// The other device being away later doesn't make it any less unpaired.
+	b.recordSync(a.Device.DeviceID, "notes", 0, errors.New("no route to host"))
+	if d := status(); !d.Unpaired || d.Failures != 4 {
+		t.Fatalf("status %+v", d)
+	}
+	if e := waitFor(t, events); e.Kind != "sync" || e.Level != "warning" || e.Library != "notes" {
+		t.Fatalf("published %+v", e)
+	}
+	select {
+	case e := <-events:
+		t.Fatalf("told the user again: %+v", e)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	joinOffer(t, b, addrA, offer(t, a), a.Fingerprint())
+	if d := status(); d.Unpaired || d.Failures != 0 {
+		t.Fatalf("status once paired again %+v", d)
+	}
+	locked(b, func() {
+		if !b.dueLocked(a.Device.DeviceID, "notes") {
+			t.Fatal("waits to sync with a device it just paired with")
+		}
+	})
+	writeFile(t, dirA, "b.md", "b")
+	must(t, b.SyncWith(addrA, "notes"))
+	wantFile(t, dirB, "b.md", "b")
 }

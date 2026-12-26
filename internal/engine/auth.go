@@ -32,6 +32,9 @@ var (
 	// ErrRefused means the other device turned down a sync: it doesn't
 	// know this device, or doesn't sync the library with it now.
 	ErrRefused = errors.New("engine: the other device refused")
+	// ErrUnpairedThere means the other device isn't paired with this one
+	// any more, though this one still is with it.
+	ErrUnpairedThere = errors.New("it isn't paired with this device any more; pair the two again, or unpair it here")
 )
 
 // peerByKey returns the paired device that holds pub. Device IDs are a

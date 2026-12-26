@@ -113,3 +113,19 @@ func TestFoldAdjustIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// A peer that tells case apart has a newer version of the file here, and
+// the old content under another spelling. The old content is kept at a
+// conflict name: the file here is about to stop holding it.
+func TestFoldAdjustKeepsContentTheLocalPathIsAboutToLose(t *testing.T) {
+	local := index("notes", entry("F/X.md", "h1"))
+	remote := index("notes", entry("F/X.md", "h2", "B"), entry("f/X.md", "h1"))
+	got := foldAdjust(local, remote)
+	want := reconcile.ConflictPath("F/X.md", "h1")
+	if e, ok := got.Entries[want]; !ok || e.Hash != "h1" {
+		t.Fatalf("f/X.md's content should be at %s: %+v", want, got.Entries)
+	}
+	if e := got.Entries["F/X.md"]; e.Hash != "h2" {
+		t.Fatalf("F/X.md should take the newer version: %+v", got.Entries)
+	}
+}

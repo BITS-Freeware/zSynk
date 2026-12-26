@@ -457,6 +457,8 @@ func Diagnose(st engine.Status) Report {
 		}
 		for _, d := range l.Devices {
 			switch {
+			case d.Unpaired:
+				say("doesn't sync with %s: %s", d.Name, d.Error)
 			case d.Failures == 1:
 				say("the last sync with %s failed: %s", d.Name, d.Error)
 			case d.Failures > 1:

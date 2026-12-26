@@ -468,6 +468,7 @@ func (n *Node) scanLocked(id string) (res *scan.Result, err error) {
 		n.publish("scan", id, "", "warning", "can't read "+fmt.Sprint(len(res.Errors))+" files; the first is "+res.Errors[0])
 	}
 	next.FolderID = id
+	next.Folds = n.foldsCase(lib.Path)
 	n.indexes[id] = next
 	n.scans[id] = res
 	n.held[id] = held
@@ -514,6 +515,7 @@ func (n *Node) exportIndex(id string) (*reconcile.Index, uint64, error) {
 	}
 	src := n.indexes[id]
 	cp := reconcile.NewIndex(src.FolderID, n.Device.DeviceID)
+	cp.Folds = src.Folds
 	for k, e := range src.Entries {
 		cp.Entries[k] = e
 	}
@@ -781,6 +783,7 @@ func (n *Node) addPeer(p config.Peer) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.Config.UpsertPeer(p)
+	n.forgetFailuresLocked(p.DeviceID)
 	return n.saveConfigLocked()
 }
 
@@ -894,6 +897,9 @@ type DeviceSync struct {
 	Error    string    `json:"error,omitempty"`
 	ErrorAt  time.Time `json:"errorAt,omitzero"`
 	RetryAt  time.Time `json:"retryAt,omitzero"`
+	// Unpaired means the device isn't paired with this one any more, so
+	// nothing syncs with it until the two pair again.
+	Unpaired bool `json:"unpaired,omitempty"`
 }
 
 func (n *Node) Status() Status {
@@ -933,7 +939,7 @@ func (n *Node) Status() Status {
 				continue
 			}
 			m := n.synced[syncPair{p.DeviceID, l.ID}]
-			d := DeviceSync{DeviceID: p.DeviceID, Name: p.Name, LastSync: m.at.UTC(), Failures: m.failures, Error: m.err, ErrorAt: m.failedAt.UTC()}
+			d := DeviceSync{DeviceID: p.DeviceID, Name: p.Name, LastSync: m.at.UTC(), Failures: m.failures, Error: m.err, ErrorAt: m.failedAt.UTC(), Unpaired: m.unpaired}
 			if m.failures > 0 {
 				d.RetryAt = m.failedAt.Add(retryAfter(m.failures)).UTC()
 			}

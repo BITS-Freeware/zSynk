@@ -620,6 +620,9 @@ func syncState(d engine.DeviceSync, now time.Time) string {
 	if d.Failures == 0 {
 		return d.Name + ": " + last
 	}
+	if d.Unpaired {
+		return d.Name + ": " + d.Error
+	}
 	next := "soon"
 	if wait := d.RetryAt.Sub(now).Round(time.Second); wait > 0 {
 		next = "in " + wait.String()

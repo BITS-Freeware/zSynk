@@ -8,6 +8,7 @@
 package apply
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -365,10 +366,16 @@ func (e *Env) applyOne(op reconcile.Op, idx *reconcile.Index) error {
 	}
 	switch op.Kind {
 	case reconcile.OpMergeVector:
-		if ent, ok := idx.Entries[op.Path]; ok {
-			ent.Vector = op.Vector
-			idx.Entries[op.Path] = ent
+		ent, ok := idx.Entries[op.Path]
+		if !ok && !op.Deleted {
+			return nil
 		}
+		if !ok {
+			// A delete of a path this device never had.
+			ent = reconcile.Entry{Path: op.Path, Kind: op.KindFile, Hash: op.Hash, Size: op.Size, Deleted: true, Meta: op.Meta}
+		}
+		ent.Vector = op.Vector
+		idx.Entries[op.Path] = ent
 		return nil
 	case reconcile.OpDelete:
 		return e.applyDelete(op, idx)
@@ -456,8 +463,15 @@ func (e *Env) claimedBy(rel string, st fs.FileInfo, idx *reconcile.Index) string
 // and it finds the copy there, or deleted by the user, and does nothing.
 func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconcile.Index, why string) error {
 	dst := ""
-	var there reconcile.Entry
-	for _, name := range reconcile.ConflictPaths(rel, want.hash) {
+	var seen vector.Vector
+	names := reconcile.ConflictPaths(rel, want.hash)
+	var here map[string]reconcile.Name
+	if idx.Folds {
+		here = idx.Named(names...)
+	}
+	for _, name := range names {
+		named := here[reconcile.FoldKey(name)]
+		name = cmp.Or(named.Live, name)
 		ent, live := liveEntry(idx, name)
 		same := ent.Hash == want.hash && ent.Kind == want.kind
 		if live && !same {
@@ -471,7 +485,7 @@ func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconci
 			idx.Entries[name] = ent
 			return nil
 		}
-		dst, there = name, ent
+		dst, seen = name, vector.Merge(ent.Vector, named.Seen)
 		break
 	}
 	if dst == "" {
@@ -484,7 +498,7 @@ func (e *Env) applyConflictCopy(rel string, want target, only bool, idx *reconci
 		// New since the scan.
 		return errOr(err, ErrChangedSinceScan)
 	}
-	op := reconcile.Op{Vector: reconcile.CopyVector(there.Vector, want.hash)}
+	op := reconcile.Op{Vector: reconcile.CopyVector(seen, want.hash)}
 	tx := newTx()
 	stage := path.Join(e.stageRoot, tx)
 	if err := e.log(tx, journal.StatusStarted, "set", dst, want.hash, "kept beside "+rel+", "+why); err != nil {
@@ -1125,25 +1139,19 @@ func (e *Env) log(tx string, st journal.Status, op, rel, hash, note string) erro
 	return nil
 }
 
-// RenameCase follows a peer's rename of from to to, another case of its
-// name in the same folder, on a volume that folds case, where the two
-// names are one file. The file takes its new name. In idx, to takes from's
-// content, with the vector of the delete record idx held for to, or none,
-// so the peer's version at to replaces it as any newer version would; from
-// becomes a delete record whose vector merges from's with gone's, the
-// peer's delete record there.
+// RenameCase gives from, which the index holds as cur, the name to,
+// another case of its name in the same folder, on a volume that folds case,
+// where the two names are one file or folder. A folder takes everything in
+// it along.
 //
-// A from that changed since the scan, or a to that's another file, is left
-// alone with ErrChangedSinceScan. Nothing is copied or replaced, so
-// nothing needs a vault snapshot, and the one rename is atomic.
-func (e *Env) RenameCase(from, to string, gone reconcile.Entry, idx *reconcile.Index) error {
+// A file or package that changed since the scan, or a to that's another
+// file, is left alone with ErrChangedSinceScan. Nothing is copied or
+// replaced, so nothing needs a vault snapshot, and the one rename is
+// atomic. The caller records it in the index.
+func (e *Env) RenameCase(from, to string, cur reconcile.Entry) error {
 	if safepath.Check(from) != nil || safepath.Check(to) != nil || from == to ||
 		path.Dir(from) != path.Dir(to) || !strings.EqualFold(from, to) {
 		return fmt.Errorf("apply: %q to %q isn't a change of case", from, to)
-	}
-	cur, live := liveEntry(idx, from)
-	if _, taken := liveEntry(idx, to); !live || taken {
-		return ErrChangedSinceScan
 	}
 	if err := e.checkParents(from); err != nil {
 		return err
@@ -1166,19 +1174,19 @@ func (e *Env) RenameCase(from, to string, gone reconcile.Entry, idx *reconcile.I
 	if err := e.root.Rename(from, to); err != nil {
 		return err
 	}
-	moved := cur
-	moved.Path = to
-	moved.Vector = vector.New()
-	if old, ok := idx.Entries[to]; ok {
-		moved.Vector = vector.Clone(old.Vector)
+	// Some systems take a rename between two names of one file as done
+	// already, and leave the name as it was.
+	ents, err := fs.ReadDir(e.root.FS(), path.Dir(to))
+	if err != nil {
+		return err
 	}
-	tomb := cur
-	tomb.Deleted = true
-	tomb.Vector = vector.Merge(cur.Vector, gone.Vector)
-	tomb.Meta = gone.Meta
-	idx.Entries[to] = moved
-	idx.Entries[from] = tomb
-	return nil
+	for _, d := range ents {
+		if d.Name() == path.Base(to) {
+			_ = packages.SyncDir(e.root, path.Dir(to))
+			return nil
+		}
+	}
+	return fmt.Errorf("apply: renaming %q to %q left its name as it was", from, to)
 }
 
 // checkParents fails unless every existing folder on the way to rel is a

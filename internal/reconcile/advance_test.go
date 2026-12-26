@@ -232,3 +232,26 @@ func TestAdvanceCountsUnderTheReplicaKey(t *testing.T) {
 		t.Errorf("deleted %v", deleted)
 	}
 }
+
+// Versions of names that differ only in case count together, so a device
+// that holds one file for all of them can tell which is newer.
+func TestAdvanceCountsNamesThatDifferInCaseTogether(t *testing.T) {
+	prev := idx("A",
+		Entry{Path: "Work/a.md", Kind: KindFile, Hash: "h1", Vector: vector.Vector{"A": 2, "B": 1}},
+		Entry{Path: "other.md", Kind: KindFile, Hash: "h2", Vector: vectorMap("A", 1)},
+	)
+	// A rename: newer than the version it renames, and than its delete.
+	next, _ := Advance(prev, "A", []ScanItem{{Path: "work/a.md", Kind: KindFile, Hash: "h1"}, {Path: "other.md", Kind: KindFile, Hash: "h3"}}, AdvanceOptions{})
+	was, now := next.Entries["Work/a.md"], next.Entries["work/a.md"]
+	if !was.Deleted || !vector.Dominates(was.Vector, prev.Entries["Work/a.md"].Vector) || !vector.Dominates(now.Vector, was.Vector) {
+		t.Fatalf("Work/a.md %+v, work/a.md %+v", was, now)
+	}
+	if got := next.Entries["other.md"].Vector; !vector.Equal(got, vectorMap("A", 2)) {
+		t.Fatalf("other.md counts %v", got)
+	}
+	// Where case tells files apart, two of them never share a count.
+	both, _ := Advance(prev, "A", []ScanItem{{Path: "Work/a.md", Kind: KindFile, Hash: "h4"}, {Path: "work/a.md", Kind: KindFile, Hash: "h5"}}, AdvanceOptions{})
+	if a, b := both.Entries["Work/a.md"].Vector.Get("A"), both.Entries["work/a.md"].Vector.Get("A"); a == b || a < 3 || b < 3 {
+		t.Fatalf("counts %d and %d", a, b)
+	}
+}

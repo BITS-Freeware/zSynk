@@ -375,7 +375,7 @@ func (n *Node) bindLocked(lib *config.Library) (*reconcile.Index, error) {
 func lostVersion(local, remote *reconcile.Index, key string) (string, bool) {
 	known := map[string]uint64{}
 	for p, e := range local.Entries {
-		k := foldKey(p)
+		k := reconcile.FoldKey(p)
 		known[k] = max(known[k], e.Vector.Get(key))
 	}
 	var found []string
@@ -383,7 +383,7 @@ func lostVersion(local, remote *reconcile.Index, key string) (string, bool) {
 		if reconcile.IsConflictName(p) {
 			continue
 		}
-		if c := r.Vector.Get(key); c > known[foldKey(p)] {
+		if c := r.Vector.Get(key); c > known[reconcile.FoldKey(p)] {
 			found = append(found, p)
 		}
 	}
@@ -416,6 +416,7 @@ func (n *Node) checkRollbackLocked(id string, remote *reconcile.Index) error {
 	old := b.Replica
 	b.Replica = n.newReplica()
 	next := reconcile.NewIndex(local.FolderID, local.DeviceID)
+	next.Folds = local.Folds
 	for path, e := range local.Entries {
 		if e.Vector.Get(old) > 0 && (e.By == "" || e.By == n.Device.DeviceID) {
 			v := vector.Clone(e.Vector)
