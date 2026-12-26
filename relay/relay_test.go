@@ -51,6 +51,17 @@ type rawClient struct {
 	br   *bufio.Reader
 }
 
+// joined waits until the relay has c in its room, which answers a ping. A
+// peer that arrives after the room ended is refused with 1001, whatever
+// ended it, so a test of what ends it needs both peers in it first.
+func (c *rawClient) joined() {
+	c.t.Helper()
+	c.send(0x9, []byte("here"), true)
+	if op, _, err := c.recv(); err != nil || op != 0xa {
+		c.t.Fatalf("opcode %#x, %v; want a pong", op, err)
+	}
+}
+
 // rawDial performs the client WebSocket upgrade against addr/room and
 // returns a client with full control over frame masking.
 func rawDial(t *testing.T, addr, room string) *rawClient {
@@ -341,6 +352,7 @@ func TestOversizedFrameClosesWith1009(t *testing.T) {
 	room := relay.RoomName("s", "a", "b", "notes")
 	ra := rawDial(t, addr, room)
 	rb := rawDial(t, addr, room)
+	rb.joined()
 	// The relay closes the connection before the whole payload is written,
 	// so the write may fail; the assertion is on what rb sees.
 	_ = ra.sendFrame(0x2, make([]byte, relay.MaxMessageBytes+1), true)
@@ -386,6 +398,7 @@ func TestTextFrameClosesWith1003(t *testing.T) {
 	room := relay.RoomName("s", "a", "b", "notes")
 	ra := rawDial(t, addr, room)
 	rb := rawDial(t, addr, room)
+	rb.joined()
 	ra.send(0x1, []byte("text"), true)
 	op, payload, err := rb.recv()
 	if err != nil {
