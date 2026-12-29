@@ -1,6 +1,6 @@
 # Working in This Repository
 
-This guide is for anyone, human or agent, changing this repository. Read [README.md](README.md), [ROADMAP.md](ROADMAP.md) and [STATUS.md](STATUS.md) first: they say what zSynk is, what comes next, and where the work stands. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and pull request rules.
+This guide is for anyone, human or agent, changing this repository. Read [README.md](README.md), [ROADMAP.md](ROADMAP.md), and [STATUS.md](STATUS.md) first: they say what zSynk is, what comes next, and where the work stands. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and pull request rules.
 
 ## Priorities
 
