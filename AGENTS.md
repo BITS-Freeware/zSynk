@@ -1,6 +1,6 @@
 # Working in This Repository
 
-This guide is for anyone, human or agent, changing this repository. Read [README.md](README.md), [ROADMAP.md](ROADMAP.md) and [STATUS.md](STATUS.md) first: they say what zSynk is, what comes next, and where the work stands. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and pull request rules.
+This guide is for anyone, human or agent, changing this repository. Read [README.md](README.md), [ROADMAP.md](ROADMAP.md), and [STATUS.md](STATUS.md) first: they say what zSynk is, what comes next, and where the work stands. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and pull request rules.
 
 ## Priorities
 
@@ -17,6 +17,7 @@ Data safety, then security, then correctness, then speed, then features. The fiv
 - Keep claims in the README and docs no stronger than the code and its tests. When a fix lands, update the doc that described the gap.
 - `main` takes changes by pull request only (a repository ruleset requires one). Work on a short-lived branch in small commits that keep CI green. Never force-push or rewrite pushed history.
 - Add dependencies only when the gain is clear, from well-known, maintained projects with permissive licenses, and record any security-relevant one in a decision record.
+- Use only published cryptographic protocols, as published, through Go's standard library, the operating system, or a widely used, maintained library. Don't design our own way to agree, send, or wrap a key, or our own encryption scheme, even from standard parts. Settle any change to what zSynk encrypts, signs, or agrees keys with in a decision record before writing the code.
 - Self-hosting is a requirement: everything zSynk needs must run without any service of ours. A hosted relay may be offered for convenience, but a user must be able to run their own from this repository.
 
 ## Public Repository
